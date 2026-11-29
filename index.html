@@ -785,10 +785,14 @@ body{font-family:var(--font);background:var(--bg);min-height:100vh;color:#1a1a2e
             <select id="mes-modo" onchange="cargarVistaMes()">
               <option value="programado">Turnos programados (malla)</option><option value="trabajado">Horas trabajadas (kiosk)</option>
             </select></div>
+          <div class="fg" style="margin-bottom:0;flex:1;min-width:190px"><label>Período</label>
+            <select id="mes-periodo" onchange="cargarVistaMes()"><option value="mes">Todo el mes</option></select></div>
+          <label style="display:flex;align-items:center;gap:6px;font-size:12px;font-weight:500;padding-bottom:9px;cursor:pointer;white-space:nowrap"><input type="checkbox" id="mes-solo-turno" checked onchange="cargarVistaMes()" style="width:auto"> Solo con turno programado</label>
           <button class="btn-p" style="width:auto;margin-top:0;padding:8px 14px" onclick="cargarVistaMes()">Ver</button>
           <button class="btn-s" id="mes-export" style="padding:8px 14px" onclick="exportarVistaMes()">📥 Exportar</button>
         </div>
         <div id="mes-aviso" style="margin-bottom:8px"></div>
+        <div id="mes-resumen" style="font-size:11px;color:var(--gris-m);margin-bottom:8px"></div>
         <div id="mes-leyenda" style="font-size:10px;color:var(--gris-m);margin-bottom:8px;line-height:1.6"></div>
         <div style="overflow-x:auto;max-height:70vh" id="mes-wrap"><div style="font-size:12px;color:var(--gris-m)">Selecciona el mes.</div></div>
       </div>
@@ -1073,7 +1077,7 @@ const db=getFirestore(fbApp);
 const JORNADA_MAX={TC:42,MT:21,GERENTE:999,SUBGERENTE:999};
 
 // Versión del aplicativo: se muestra en el encabezado y en la pantalla de ingreso para confirmar que se cargó la última
-const APP_VERSION='2026-11-27 16:29';
+const APP_VERSION='2026-11-29 14:15';
 ['app-version','login-version'].forEach(id=>{const e=document.getElementById(id);if(e)e.textContent='v '+APP_VERSION;});
 
 // ── CARGOS ──
@@ -2525,6 +2529,18 @@ window.cargarVistaMes=async()=>{
   const diasMes=new Date(anio,mes,0).getDate();
   const primero=new Date(anio,mes-1,1,12);
   const ultimo=new Date(anio,mes-1,diasMes,12);
+  // Período: todo el mes o una de sus semanas
+  const selP=document.getElementById('mes-periodo'),previo=selP.value,semanasMes=[];
+  for(let l=lunesDe(isoDate(primero));l<=ultimo;l=sumaDias(l,7))semanasMes.push(isoDate(l));
+  selP.innerHTML='<option value="mes">Todo el mes</option>'+semanasMes.map(l=>`<option value="${l}">Semana del ${fmtDM(l)} al ${fmtDM(isoDate(sumaDias(new Date(l+'T12:00:00'),6)))}</option>`).join('');
+  selP.value=semanasMes.includes(previo)?previo:'mes';
+  const periodo=selP.value;
+  let d0=1,d1=diasMes;
+  if(periodo!=='mes'){
+    const lun=new Date(periodo+'T12:00:00'),dom=sumaDias(lun,6);
+    d0=lun<primero?1:lun.getDate();d1=dom>ultimo?diasMes:dom.getDate();
+  }
+  const nDias=d1-d0+1;
 
   try{
     const qM=tienda==='all'?collection(db,'mallas'):query(collection(db,'mallas'),where('tienda','==',tienda));
@@ -2582,15 +2598,22 @@ window.cargarVistaMes=async()=>{
     });
 
     // Filas: personal activo o con celdas en el mes
-    const filas=Object.values(personal).filter(p=>(p.activo!==false||celdas[p.id])&&(cargoF==='all'||p.cargo===cargoF));
+    const filasTodas=Object.values(personal).filter(p=>(p.activo!==false||celdas[p.id])&&(cargoF==='all'||p.cargo===cargoF));
     const ordCargo=ORDEN_CARGO;
-    filas.sort((a,b)=>TODAS_TIENDAS.indexOf(a.tienda)-TODAS_TIENDAS.indexOf(b.tienda)||(ordCargo[a.cargo]??3)-(ordCargo[b.cargo]??3)||a.nombre.localeCompare(b.nombre));
-    if(!filas.length){wrap.innerHTML='<div style="font-size:12px;color:var(--gris-m);padding:1rem">Sin personal para los filtros seleccionados.</div>';return;}
+    filasTodas.sort((a,b)=>TODAS_TIENDAS.indexOf(a.tienda)-TODAS_TIENDAS.indexOf(b.tienda)||(ordCargo[a.cargo]??3)-(ordCargo[b.cargo]??3)||a.nombre.localeCompare(b.nombre));
+    const resumenEl=document.getElementById('mes-resumen');resumenEl.textContent='';
+    if(!filasTodas.length){wrap.innerHTML='<div style="font-size:12px;color:var(--gris-m);padding:1rem">Sin personal para los filtros seleccionados.</div>';return;}
+    // Solo personas con al menos un turno programado en el período (no cuentan descansos, ausencias ni retiros)
+    const soloTurno=document.getElementById('mes-solo-turno').checked;
+    const tieneTurno=p=>{for(let d=d0;d<=d1;d++){const c=celdas[p.id]&&celdas[p.id][d];if(c&&!NO_TRABAJO.includes(c.v))return true;}return false;};
+    const filas=soloTurno?filasTodas.filter(tieneTurno):filasTodas;
+    resumenEl.textContent=`Mostrando ${filas.length} de ${filasTodas.length} persona(s)`+(soloTurno&&filas.length<filasTodas.length?` · ${filasTodas.length-filas.length} sin turno programado en este período están ocultas (desmarca «Solo con turno programado» para verlas)`:'');
 
     // Aviso de semanas sin malla aprobada (tienda puntual)
     if(tienda!=='all'){
       const estados=[];
       for(let l=lunesDe(isoDate(primero));l<=ultimo;l=sumaDias(l,7)){
+        if(periodo!=='mes'&&isoDate(l)!==periodo)continue;
         const m=mejores[tienda+'|'+isoDate(l)];
         if(!m)estados.push(`${fmtDM(isoDate(l))} (sin malla)`);
         else if(m.estado!=='aprobada')estados.push(`${fmtDM(isoDate(l))} (${m.estado})`);
@@ -2600,10 +2623,12 @@ window.cargarVistaMes=async()=>{
 
     if(modo==='trabajado'&&!totalRegs)avisoEl.innerHTML+='<div class="alert-warn">Sin registros del kiosk en este mes: los días con turno ya pasados aparecen como F.</div>';
 
+    if(!filas.length){wrap.innerHTML='<div style="font-size:12px;color:var(--gris-m);padding:1rem">Ninguna persona tiene turno programado en este período. Desmarca «Solo con turno programado» para ver a todos.</div>';return;}
+
     // Encabezados
     let th1='<th style="position:sticky;left:0;z-index:3;background:var(--bg);min-width:150px;text-align:left;padding-left:8px">Persona</th>';
     let th2='<th style="position:sticky;left:0;z-index:3;background:var(--bg)"></th>';
-    for(let d=1;d<=diasMes;d++){
+    for(let d=d0;d<=d1;d++){
       const f=new Date(anio,mes-1,d,12);const iso=isoDate(f);
       const fest=FESTIVOS_LUNES.includes(iso);const dom=f.getDay()===0;
       const bg=fest?'background:#f3e3a6;color:#6b5400':dom?'background:#ececf3':'';
@@ -2614,15 +2639,15 @@ window.cargarVistaMes=async()=>{
 
     // Cuerpo
     let body='';let ultimaTienda=null;
-    const exp=[['Tienda','Cédula','Nombre','Cargo',...Array.from({length:diasMes},(_,i)=>String(i+1)),'Total h',...(modo==='trabajado'?['Faltas']:[])]];
+    const exp=[['Tienda','Cédula','Nombre','Cargo',...Array.from({length:nDias},(_,i)=>String(d0+i)),'Total h',...(modo==='trabajado'?['Faltas']:[])]];
     filas.forEach(p=>{
       if(tienda==='all'&&p.tienda!==ultimaTienda){
-        body+=`<tr><td colspan="${diasMes+(modo==='trabajado'?3:2)}" style="background:var(--azul);color:#fff;font-size:11px;font-weight:700;padding:5px 8px;position:sticky;left:0">${p.tienda}</td></tr>`;
+        body+=`<tr><td colspan="${nDias+(modo==='trabajado'?3:2)}" style="background:var(--azul);color:#fff;font-size:11px;font-weight:700;padding:5px 8px;position:sticky;left:0">${p.tienda}</td></tr>`;
         ultimaTienda=p.tienda;
       }
       const diaDesc=getDiaDescanso(p.tienda,p.cargo);
       let total=0,faltas=0;let tds='';const fila=[p.tienda,p.cedula||p.id,p.nombre,p.cargo];
-      for(let d=1;d<=diasMes;d++){
+      for(let d=d0;d<=d1;d++){
         const f=new Date(anio,mes-1,d,12);
         const fechaISO=isoDate(f);
         const c=celdas[p.id]?.[d];
@@ -2685,8 +2710,8 @@ window.cargarVistaMes=async()=>{
       fila.push(total);if(modo==='trabajado')fila.push(faltas);exp.push(fila);
       body+=`<tr><td style="position:sticky;left:0;z-index:2;background:#fff;font-size:11px;font-weight:500;padding-left:8px;white-space:nowrap">${p.nombre.split(' ').slice(0,2).join(' ')}<br><span style="font-size:9px;color:var(--gris-m)">${p.cargo}·${p.tipo||''}</span></td>${tds}<td class="tc" style="font-weight:700;font-size:11px;color:var(--azul)">${total}</td>${modo==='trabajado'?`<td class="tc" style="font-size:11px;font-weight:700;color:${faltas?'var(--rojo)':'var(--gris-m)'}">${faltas||'—'}</td>`:''}</tr>`;
     });
-    wrap.innerHTML=`<table class="malla-table" style="table-layout:auto;min-width:${diasMes*46+200}px"><thead><tr>${th1}</tr><tr>${th2}</tr></thead><tbody>${body}</tbody></table>`;
-    window._mesExport={rows:exp,nombre:`mensual_${tienda==='all'?'todas':tienda.replace(/\s/g,'_')}_${mesSel}_${modo}`};
+    wrap.innerHTML=`<table class="malla-table" style="table-layout:auto;min-width:${nDias*46+200}px"><thead><tr>${th1}</tr><tr>${th2}</tr></thead><tbody>${body}</tbody></table>`;
+    window._mesExport={rows:exp,nombre:`mensual_${tienda==='all'?'todas':tienda.replace(/\s/g,'_')}_${mesSel}${periodo!=='mes'?'_semana_'+periodo:''}_${modo}`};
   }catch(e){
     console.error(e);
     wrap.innerHTML=`<div class="alert-err">Error cargando la vista mensual: ${e.message}</div>`;
