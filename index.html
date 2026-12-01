@@ -1086,7 +1086,7 @@ const db=getFirestore(fbApp);
 const JORNADA_MAX={TC:42,MT:21,GERENTE:999,SUBGERENTE:999};
 
 // Versión del aplicativo: se muestra en el encabezado y en la pantalla de ingreso para confirmar que se cargó la última
-const APP_VERSION='2026-12-01 13:54';
+const APP_VERSION='2026-12-01 15:20';
 ['app-version','login-version'].forEach(id=>{const e=document.getElementById(id);if(e)e.textContent='v '+APP_VERSION;});
 
 // ── CARGOS ──
@@ -1096,13 +1096,15 @@ const CARGOS=[
   {id:'GERENTE',label:'Gerente',plural:'Gerentes'},
   {id:'SUBGERENTE',label:'Subgerente',plural:'Subgerentes'},
   {id:'ASESOR',label:'Asesor',plural:'Asesores'},
+  {id:'ASESOR FEMENINO',label:'Asesor femenino',plural:'Asesores femeninos'},
+  {id:'ASESOR MASCULINO',label:'Asesor masculino',plural:'Asesores masculinos'},
   {id:'CAJERO',label:'Cajero',plural:'Cajeros'},
   {id:'AUXILIAR DE BODEGA',label:'Auxiliar de bodega',plural:'Auxiliares de bodega'},
   {id:'ASESOR ADMINISTRATIVO',label:'Asesor administrativo',plural:'Asesores administrativos'},
   {id:'ASESOR VESTIER',label:'Asesor vestier',plural:'Asesores vestier'}
 ];
 const ORDEN_CARGO=Object.fromEntries(CARGOS.map((c,i)=>[c.id,i]));
-const ORDEN_FORM=['ASESOR','CAJERO','AUXILIAR DE BODEGA','ASESOR ADMINISTRATIVO','ASESOR VESTIER','SUBGERENTE','GERENTE'];
+const ORDEN_FORM=['ASESOR','ASESOR FEMENINO','ASESOR MASCULINO','CAJERO','AUXILIAR DE BODEGA','ASESOR ADMINISTRATIVO','ASESOR VESTIER','SUBGERENTE','GERENTE'];
 const esCargoDirectivo=c=>c==='GERENTE'||c==='SUBGERENTE';
 function llenarSelectsCargo(){
   // Solo la Directora puede crear o asignar el cargo de Gerente
