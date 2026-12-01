@@ -268,6 +268,8 @@ body{font-family:var(--font);background:var(--bg);min-height:100vh;color:#1a1a2e
     <div class="modal-body">
       <input type="hidden" id="editar-id">
       <div class="fg"><label>Nombre completo</label><input type="text" id="editar-nombre"></div>
+      <div class="fg"><label>Cédula</label><input type="text" inputmode="numeric" id="editar-ced" autocomplete="off">
+        <div style="font-size:10px;color:var(--gris-m);margin-top:4px;line-height:1.4">Si la cambias, su malla, registros, ausencias y horas extra pasan al número nuevo.</div></div>
       <div class="fg"><label>Cargo</label>
         <select id="editar-cargo"></select>
       </div>
@@ -1090,7 +1092,7 @@ const db=getFirestore(fbApp);
 const JORNADA_MAX={TC:42,MT:21,GERENTE:999,SUBGERENTE:999};
 
 // Versión del aplicativo: se muestra en el encabezado y en la pantalla de ingreso para confirmar que se cargó la última
-const APP_VERSION='2026-12-01 16:43';
+const APP_VERSION='2026-12-01 18:03';
 ['app-version','login-version'].forEach(id=>{const e=document.getElementById(id);if(e)e.textContent='v '+APP_VERSION;});
 
 // ── CARGOS ──
@@ -1437,6 +1439,7 @@ window.agregarPersona=async()=>{
 
 window.editarPersona=(id,nombre,cargo,tipo)=>{
   document.getElementById('editar-id').value=id;
+  document.getElementById('editar-ced').value=id;
   document.getElementById('editar-nombre').value=nombre;
   const selC=document.getElementById('editar-cargo');selC.value=cargo;
   if(selC.value!==cargo){const o=document.createElement('option');o.value=cargo;o.textContent=cargo;selC.appendChild(o);selC.value=cargo;}   // un cargo antiguo no se pierde al guardar
@@ -1454,13 +1457,76 @@ window.guardarEdicionPersona=async()=>{
   const nombre=document.getElementById('editar-nombre').value.trim();
   const cargo=document.getElementById('editar-cargo').value;
   const tipo=document.getElementById('editar-tipo').value;
+  const nuevaCed=document.getElementById('editar-ced').value.trim();
   if(!nombre){alert('El nombre es obligatorio');return;}
+  if(!nuevaCed){alert('La cédula es obligatoria');return;}
+  if(nuevaCed!==id&&!/^[0-9]{4,15}$/.test(nuevaCed)){alert('La cédula debe tener solo números (entre 4 y 15 dígitos).');return;}   // el formato solo se exige si la cambias
   const orig=personalCache.find(p=>p.id===id);
   if(curRole!=='directora'&&((cargo==='GERENTE'&&(!orig||orig.cargo!=='GERENTE'))||(orig&&orig.cargo==='GERENTE'&&cargo!=='GERENTE'))){alert('Solo la Directora puede asignar o cambiar el cargo de Gerente.');return;}
-  await updateDoc(doc(db,'personal',id),{nombre,cargo,tipo});
-  showOk('editar-ok','✓ Datos actualizados correctamente.');
-  setTimeout(()=>{cerrarModalEditar();loadPersonal();},1500);
+  const cambiaCed=nuevaCed!==id;
+  if(cambiaCed&&!confirm(`Vas a cambiar la cédula de ${nombre}:\n\n${id}  →  ${nuevaCed}\n\nSu foto, malla, registros, ausencias y horas extra pasarán al número nuevo. Puede tardar unos segundos.\n\n¿Continuar?`))return;
+  const btn=document.querySelector('#modal-editar-persona .btn-p'),txtBtn=btn.textContent;
+  btn.disabled=true;
+  try{
+    await updateDoc(doc(db,'personal',id),{nombre,cargo,tipo});
+    let msg='✓ Datos actualizados correctamente.';
+    if(cambiaCed){
+      btn.textContent='Actualizando cédula...';
+      const r=await cambiarCedulaPersona(id,nuevaCed,t=>{btn.textContent=t;});
+      msg=`✓ Cédula cambiada: ${r.resumen}. Si tenías una malla abierta, vuelve a cargarla.`;
+    }
+    showOk('editar-ok',msg,cambiaCed?6000:3500);
+    setTimeout(()=>{cerrarModalEditar();loadPersonal();},cambiaCed?2200:1500);
+  }catch(e){
+    console.error('[editar persona]',e);
+    alert('No se pudo completar el cambio.\n\nMotivo: '+detalleError(e)+(cambiaCed?'\n\nPuedes volver a intentarlo: el proceso retoma donde quedó, sin duplicar nada.':''));
+  }finally{btn.disabled=false;btn.textContent=txtBtn;}
 };
+
+// Cambia la cédula (que es el identificador) de una persona y pasa al número nuevo todo lo que la referencia.
+// Si se interrumpe, se puede repetir: la ficha nueva recuerda la cédula anterior y el proceso continúa donde quedó.
+async function cambiarCedulaPersona(viejo,nuevo,avance=()=>{}){
+  const sV=await getDoc(doc(db,'personal',viejo));
+  if(!sV.exists())throw new Error('la persona ya no existe');
+  const sN=await getDoc(doc(db,'personal',nuevo));
+  if(sN.exists()&&sN.data().cedulaAnterior!==viejo)throw new Error(`la cédula ${nuevo} ya está registrada para ${sN.data().nombre||'otra persona'}`);
+  const d=sV.data();
+  const claves=v=>[...new Set([v,String(v),...(isNaN(Number(v))?[]:[Number(v)])])];   // la cédula puede estar guardada como texto o como número
+  const conteo={mallas:0,registros:0,otros:0};
+
+  // 1. Ficha nueva (conserva foto, cargo, tipo, retiro...)
+  if(!sN.exists())await setDoc(doc(db,'personal',nuevo),{...d,cedula:nuevo,cedulaAnterior:viejo,cedulaCambiadaPor:curUser.uid,cedulaCambiadaEn:new Date().toISOString()});
+
+  // 2. Fila de la persona en todas las mallas
+  avance('Actualizando mallas...');
+  const snapM=await getDocs(collection(db,'mallas'));
+  for(const m of snapM.docs){
+    const data=m.data().data||{};
+    if(data[viejo]===undefined)continue;
+    const nd={...data};nd[nuevo]=nd[viejo];delete nd[viejo];
+    await updateDoc(doc(db,'mallas',m.id),{data:nd});conteo.mallas++;
+  }
+
+  // 3. Registros y demás documentos que llevan su cédula
+  const campos={'registros':['cedula'],'registros-manuales':['cedula','empId'],'ausencias':['cedula','empId'],'horas-extra':['cedula','empId'],'otrosi':['cedula','empId'],'otrosi-auto':['cedula'],'alertas-seguridad':['cedula']};
+  for(const [col,fs] of Object.entries(campos)){
+    avance('Actualizando '+col+'...');
+    const porId=new Map();
+    for(const f of fs)for(const k of claves(viejo)){
+      const sn=await getDocs(query(collection(db,col),where(f,'==',k)));
+      sn.forEach(x=>{const e=porId.get(x.id)||{};e[f]=nuevo;porId.set(x.id,e);});
+    }
+    const lote=[...porId.entries()];
+    for(let i=0;i<lote.length;i+=20)await Promise.all(lote.slice(i,i+20).map(([id,e])=>updateDoc(doc(db,col,id),e)));
+    if(col==='registros')conteo.registros+=lote.length;else conteo.otros+=lote.length;
+  }
+
+  // 4. Se elimina la ficha anterior (al final: si algo falló antes, no se pierde nada)
+  avance('Finalizando...');
+  const {deleteDoc:eliminar}=await import("https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js");
+  await eliminar(doc(db,'personal',viejo));
+  return {conteo,resumen:`${conteo.mallas} malla(s), ${conteo.registros} registro(s) del kiosk y ${conteo.otros} documento(s) más`};
+}
 
 window.reactivar=async(id,nombre)=>{
   if(!confirm(`¿Reactivar a ${nombre}?\n\nVolverá a aparecer en el kiosk y podrá ser incluido en mallas.`))return;
