@@ -1106,7 +1106,7 @@ const db=getFirestore(fbApp);
 const JORNADA_MAX={TC:42,MT:21,GERENTE:999,SUBGERENTE:999};
 
 // Versión del aplicativo: se muestra en el encabezado y en la pantalla de ingreso para confirmar que se cargó la última
-const APP_VERSION='2026-12-01 20:49';
+const APP_VERSION='2026-12-01 22:25';
 ['app-version','login-version'].forEach(id=>{const e=document.getElementById(id);if(e)e.textContent='v '+APP_VERSION;});
 
 // ── CARGOS ──
@@ -1175,7 +1175,7 @@ const ROLES={
 };
 
 // ── ESTADO ──
-let curUser=null,curRole=null,curTienda=null;
+let curUser=null,curRole=null,curTienda=null,curPerfilInfo=null;
 let curEmpId=null,curEmpData=null,curTipo='entrada';
 let personalCache=[],turnosCache=[];
 let rosterMalla=[];   // personas que aparecen en la malla en edición: activos + quienes ya estaban en ella o se retiraron esa semana
@@ -1225,7 +1225,11 @@ onAuthStateChanged(auth,async user=>{
   curUser=user;
   const snap=await getDoc(doc(db,'usuarios',user.uid));
   const data=snap.exists()?snap.data():{rol:'gerente',tienda:'Mi Tienda'};
+  curPerfilInfo={existe:snap.exists(),rol:snap.exists()?(data.rol===undefined?null:data.rol):null,tienda:snap.exists()?(data.tienda===undefined?null:data.tienda):null};   // lo que realmente tiene guardado el usuario (para explicar errores)
   curRole=data.rol||'gerente';curTienda=data.tienda||'Mi Tienda';
+  {const num=v=>parseFloat(String(v==null?'':v).replace(',','.'));   // acepta número o texto, con punto o coma decimal
+   const la=num(data.lat),ln=num(data.lng),rd=num(data.radio);
+   curGpsPropio=(Number.isFinite(la)&&Number.isFinite(ln)&&Math.abs(la)<=90&&Math.abs(ln)<=180)?{lat:la,lng:ln,radio:rd>0?rd:undefined}:null;}
   llenarSelectsCargo();
   document.getElementById('tb-sub').textContent=curRole==='directora'?'Directora de Operaciones':curRole==='consulta'?'Consulta — Solo lectura':'Gerente de tienda · '+curTienda;
   document.getElementById('tb-user').textContent=curRole==='directora'?'Directora de Operaciones':curRole==='consulta'?'Directora Comercial':'Gerente de tienda';
@@ -2068,6 +2072,9 @@ async function marcarAusenciaEnMalla(empId,ini,fin,tipoMalla){
 }
 
 // ── COORDENADAS GPS POR TIENDA ──
+// Ubicación propia del usuario (campos lat, lng y radio opcional en su documento de «usuarios»): para pruebas o puestos que no están en la lista.
+// Solo la Directora puede editar ese documento.
+let curGpsPropio=null;
 const GPS_TIENDAS={
   // Coordenadas obtenidas de la dirección de cada punto de venta (Google Maps) — octubre 2026
   '952 Granada':            {lat:3.5437538,  lng:-73.7079191, dir:'Cra 13 #17-40, Granada (Meta)'},
@@ -2108,7 +2115,7 @@ function calcDistanciaMetros(lat1,lng1,lat2,lng2){
 }
 
 async function validarGPS(){
-  const tiendaGPS=GPS_TIENDAS[curTienda];
+  const tiendaGPS=curGpsPropio||GPS_TIENDAS[curTienda];   // la ubicación propia del usuario, si la tiene, manda sobre la de la lista
   // Si la tienda no tiene coordenadas configuradas, permitir sin validar
   if(!tiendaGPS||tiendaGPS.lat===null){
     return {ok:true,mensaje:'GPS: tienda sin coordenadas configuradas',distancia:null};
@@ -4829,6 +4836,19 @@ function descargarCSV(rows,nombre){
   a.download=`${nombre}.csv`;a.click();
 };
 
+
+// Errores de Firebase que ninguna función controlaba: antes el botón «no hacía nada»; ahora se explica el motivo.
+let _ultimoAvisoFb=0;
+window.addEventListener('unhandledrejection',ev=>{
+  const e=ev.reason;
+  if(!e||e.name!=='FirebaseError')return;
+  console.error('[Firebase]',e);
+  const ahora=performance.now();if(_ultimoAvisoFb&&ahora-_ultimoAvisoFb<5000)return;_ultimoAvisoFb=ahora;   // un solo aviso cada 5 segundos
+  const pf=curPerfilInfo||{};
+  const ficha=pf.existe===false?'NO se encontró la ficha de este usuario en «usuarios»':`Ficha del usuario → rol «${pf.rol===null||pf.rol===undefined?'(vacío)':pf.rol}» · tienda «${pf.tienda===null||pf.tienda===undefined?'(vacía)':pf.tienda}»`;
+  if(e.code==='permission-denied')alert('No se pudo guardar: Firebase rechazó la acción por permisos (permission-denied).\n\n'+ficha+'\n\nSi es una acción normal de tu trabajo, avísale a quien administra el aplicativo y envíale este mensaje.');
+  else alert('No se pudo completar la acción.\n\nMotivo: '+detalleError(e));
+});
 
 // Init
 window.updateAusTipo();
