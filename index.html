@@ -140,6 +140,8 @@ body{font-family:var(--font);background:var(--bg);min-height:100vh;color:#1a1a2e
 .sel-comp{background:#efe9ff!important;color:#4c3a9e!important}
 .sel-retiro{background:#d4d4de!important;color:#2b2b3d!important;font-weight:700}
 .sel-cumple{background:#ffe8f1!important;color:#a01d5c!important;font-weight:700}
+.ot-dot{position:absolute;top:1px;right:1px;width:7px;height:7px;border-radius:50%;background:var(--rojo);box-shadow:0 0 0 1px #fff}
+.ot-dot.pend{background:#e0a100}
 .sel-off{background:#f1f1f5!important;color:#6b6b80!important;font-weight:700;border:1px dashed #b9b9c9!important}
 .sel-dominical{background:#fff0f0!important;color:#8b0000!important}
 .hours-bar{display:flex;align-items:center;justify-content:space-between;padding:7px 10px;border-radius:8px;font-size:12px;font-weight:500;margin:10px 0}
@@ -768,6 +770,8 @@ body{font-family:var(--font);background:var(--bg);min-height:100vh;color:#1a1a2e
             <div id="dash-extras"><div style="font-size:12px;color:var(--gris-m)">Sin solicitudes de hora extra.</div></div>
             <div class="card-title" style="margin-top:1rem">📝 Registros manuales pendientes</div>
             <div id="dash-reg-manuales"><div style="font-size:12px;color:var(--gris-m)">Sin solicitudes de registro manual.</div></div>
+            <div class="card-title" style="margin-top:1rem">🗑 Eliminación de registros manuales por aprobar</div>
+            <div id="dash-elim-manuales"><div style="font-size:12px;color:var(--gris-m)">Sin solicitudes de eliminación.</div></div>
             <div class="card-title" style="margin-top:1rem">Ausencias · Otrosí pendientes</div>
             <div id="dash-aus"><div style="font-size:12px;color:var(--gris-m)">Sin solicitudes pendientes.</div></div>
           </div>
@@ -884,6 +888,13 @@ body{font-family:var(--font);background:var(--bg);min-height:100vh;color:#1a1a2e
           </div>
           <div class="fg" style="margin-bottom:0;flex:1;min-width:150px"><label>Tienda</label>
             <select id="rep-tienda"><option value="all">Todas las tiendas</option></select></div>
+          <div class="fg" style="margin-bottom:0;flex:1;min-width:170px"><label>Redondeo de horas</label>
+            <select id="rep-redondeo" onchange="pintarReporte()">
+              <option value="cercano">Al 0,5 más cercano</option>
+              <option value="arriba">Hacia arriba (al 0,5)</option>
+              <option value="abajo">Hacia abajo (al 0,5)</option>
+              <option value="exacto">Sin redondeo</option>
+            </select></div>
           <button class="btn-p" style="width:auto;margin-top:0;padding:8px 14px" onclick="generarReporte()">Generar</button>
           <div style="display:flex;gap:6px;flex-shrink:0">
             <button class="btn-s" style="padding:8px 12px;font-size:11px" onclick="exportarCSV('compacto')">📥 Compacto</button>
@@ -934,6 +945,9 @@ const AUSENCIA_VISUAL=['INCAPACIDAD','VACACIONES','PERMISO','COMPENSATORIO','REN
 // OFF: la persona aún no ha ingresado (días anteriores a su inicio). No es turno, descanso ni falta, y no puede registrarse.
 // Cumpleaños: día libre (no hay turno ni registro) que NO se descuenta: suma como un día de 7 horas en la malla y en nómina
 const HORAS_CUMPLEANOS=7;
+// Tiempo extra sin aval: lo trabajado por encima del turno (desde esta tolerancia) que no tiene una hora extra aprobada
+const TOL_EXTRA_MIN=30;
+const fmtDur=h=>{const m=Math.round(h*60),hh=Math.floor(m/60),mm=m%60;return hh&&mm?`${hh} h ${mm} min`:hh?`${hh} h`:`${mm} min`;};
 // Retiro del colaborador (renuncia o terminación de contrato): la persona sigue en la malla por las novedades,
 // pero desde el día siguiente a su último día ya no existe: no registra en el kiosk, no cuenta en la dotación ni como falta.
 const RETIRO={RENUNCIA:{corto:'REN',txt:'Renuncia'},TERMINACION:{corto:'FIN',txt:'Terminación de contrato'}};
@@ -1092,7 +1106,7 @@ const db=getFirestore(fbApp);
 const JORNADA_MAX={TC:42,MT:21,GERENTE:999,SUBGERENTE:999};
 
 // Versión del aplicativo: se muestra en el encabezado y en la pantalla de ingreso para confirmar que se cargó la última
-const APP_VERSION='2026-12-01 18:03';
+const APP_VERSION='2026-12-01 20:49';
 ['app-version','login-version'].forEach(id=>{const e=document.getElementById(id);if(e)e.textContent='v '+APP_VERSION;});
 
 // ── CARGOS ──
@@ -2631,7 +2645,7 @@ const leyendaMes=modo=>{
   const cola=' · Pasa el mouse por una celda para ver el detalle · Borde punteado dorado = malla aún no aprobada · Encabezado dorado = lunes festivo';
   if(modo==='programado')return chip('#eef2ff','var(--azul)','8 = horas del turno programado en la malla (sin almuerzo)')+' '+comunes+cola;
   return [chip('#f0fff8','var(--verde-t)','8.5 = horas trabajadas (entrada a salida, menos almuerzo)'),chip('var(--rojo-c)','var(--rojo)','F turno sin registro · ? revisar'),
-    chip('var(--am-c)','var(--am-t)','E entrada sin salida · amarillo = difiere 30 min o más del turno'),chip('#fff','var(--gris-m)','8 gris cursiva = turno programado, aún por trabajar','border:1px dashed #c9c9d6;font-style:italic')].join(' ')+' '+comunes+cola;
+    chip('var(--am-c)','var(--am-t)','E entrada sin salida · amarillo = difiere 30 min o más del turno'),chip('#fff','var(--rojo)','● tiempo extra sin aval (sin hora extra aprobada) · ● naranja = solicitud pendiente','border:1px solid #e3b5b0'),chip('#fff','var(--gris-m)','8 gris cursiva = turno programado, aún por trabajar','border:1px dashed #c9c9d6;font-style:italic')].join(' ')+' '+comunes+cola;
 };
 
 window.cargarVistaMes=async()=>{
@@ -2667,7 +2681,22 @@ window.cargarVistaMes=async()=>{
     const qP=tienda==='all'?collection(db,'personal'):query(collection(db,'personal'),where('tienda','==',tienda));
     // Los registros hechos después de las 7pm quedan guardados con la fecha del día siguiente (UTC): se trae 1 día de margen y se reubica por la hora real
     const qR=query(collection(db,'registros'),where('fecha','>=',isoDate(sumaDias(primero,-1))),where('fecha','<=',isoDate(sumaDias(ultimo,1))));
-    const [snapM,snapP,snapT,snapR]=await Promise.all([getDocs(qM),getDocs(qP),getDocs(collection(db,'turnos-maestros')),modo==='trabajado'?getDocs(qR):Promise.resolve(null)]);
+    const qE=tienda==='all'?collection(db,'horas-extra'):query(collection(db,'horas-extra'),where('tienda','==',tienda));
+    const [snapM,snapP,snapT,snapR,snapE]=await Promise.all([getDocs(qM),getDocs(qP),getDocs(collection(db,'turnos-maestros')),modo==='trabajado'?getDocs(qR):Promise.resolve(null),modo==='trabajado'?getDocs(qE):Promise.resolve(null)]);
+    // Horas extra por persona y día: aprobadas (con aval) y pendientes de la Directora
+    const extrasPorDia={};
+    if(snapE)snapE.forEach(d=>{
+      const e=d.data();if(!e.fecha||!e.horaIni||!e.horaFin)return;
+      if(e.estado!=='aprobada'&&e.estado!=='pendiente')return;
+      let mins=parseT(e.horaFin)-parseT(e.horaIni);if(mins<0)mins+=1440;
+      const k=String(e.cedula||e.empId)+'|'+e.fecha;
+      const o=extrasPorDia[k]||(extrasPorDia[k]={aprob:0,pend:0});
+      if(e.estado==='aprobada')o.aprob+=mins/60;else o.pend+=mins/60;
+    });
+    const extrasDe=(p,fecha)=>{
+      const a=extrasPorDia[String(p.id)+'|'+fecha],b=extrasPorDia[String(p.cedula||'')+'|'+fecha];
+      return {aprob:(a?a.aprob:0)+((b&&b!==a)?b.aprob:0),pend:(a?a.pend:0)+((b&&b!==a)?b.pend:0)};
+    };
     const turnos={};snapT.forEach(d=>turnos[d.id]=d.data());
     const regsDia={};let totalRegs=0;
     if(snapR)snapR.forEach(d=>{
@@ -2767,6 +2796,7 @@ window.cargarVistaMes=async()=>{
       }
       const diaDesc=getDiaDescanso(p.tienda,p.cargo);
       let total=0,faltas=0;let tds='';const fila=[p.tienda,p.cedula||p.id,p.nombre,p.cargo];
+      let otSinAval=0,otPend=0;const otDias=[];
       for(let d=d0;d<=d1;d++){
         const f=new Date(anio,mes-1,d,12);
         const fechaISO=isoDate(f);
@@ -2776,7 +2806,7 @@ window.cargarVistaMes=async()=>{
         const res=regs.length?horasTrabajadasDia(regs,tM):null;
         const hm=m=>fmt12(pad2(Math.floor(m/60)%24)+':'+pad2(m%60));
         const progTxt=tM?`Programado: ${tM.nombre} ${fmt12(tM.entrada)}–${fmt12(tM.salida)} (${tM.horas}h)`:'';
-        let txt='',bg='#fff',col='var(--gris-m)',tip='',extra='';
+        let txt='',bg='#fff',col='var(--gris-m)',tip='',extra='',marca='';
         const esDom=diaDesc!==null&&f.getDay()===diaDesc;
         const sinTurno=c&&NO_TRABAJO.includes(c.v);
         const horasProg=tM?Math.round((tM.horas||0)*100)/100:0;
@@ -2815,6 +2845,22 @@ window.cargarVistaMes=async()=>{
             else if(c)tip+=` · en la malla: ${c.v}`;
             else tip+=' · sin turno en la malla';
             if(esDom)tip+=' · día de descanso asignado (dominical)';
+            // Tiempo extra: lo trabajado por encima del turno que no tiene una hora extra aprobada
+            if(tM){
+              const extraH=res.horas-(tM.horas||0);
+              if(extraH*60>=TOL_EXTRA_MIN){
+                const av=extrasDe(p,fechaISO),sinAval=extraH-av.aprob;
+                if(sinAval*60>=TOL_EXTRA_MIN){
+                  const cubierto=av.pend>0&&av.pend+0.001>=sinAval;
+                  const det=`Tiempo extra sin aval: ${fmtDur(sinAval)} (trabajó ${res.horas} h de ${tM.horas||0} h programadas${av.aprob?` · aprobadas ese día: ${fmtDur(av.aprob)}`:''})`
+                    +(av.pend?` · solicitud de hora extra pendiente de la Directora: ${fmtDur(av.pend)}`:' · no hay solicitud de hora extra');
+                  tip='⏱ '+det+' — '+tip;
+                  marca=`<span class="ot-dot${cubierto?' pend':''}"></span>`;
+                  otSinAval+=sinAval;otDias.push(`${pad2(d)}/${pad2(mes)}: ${fmtDur(sinAval)}${cubierto?' (solicitud pendiente)':''}`);
+                  if(cubierto)otPend+=sinAval;
+                }
+              }
+            }
           }
         }else if(sinTurno){
           marcarSinTurno();
@@ -2824,12 +2870,12 @@ window.cargarVistaMes=async()=>{
         }else if(c){txt='?';tip='Turno no encontrado';}
         if(c&&c.estado!=='aprobada')tip+=` · malla ${c.estado}`;
         const borde=c&&c.estado!=='aprobada'?'border:1px dashed #b9a24a;':'';
-        tds+=`<td title="${tip.replace(/"/g,'&quot;')}" style="text-align:center;font-size:9px;font-weight:500;padding:3px 1px;background:${bg};color:${col};${borde}white-space:nowrap;${extra}">${txt}</td>`;
+        tds+=`<td title="${tip.replace(/"/g,'&quot;')}" style="text-align:center;font-size:9px;font-weight:500;padding:3px 1px;background:${bg};color:${col};${borde}white-space:nowrap;position:relative;${extra}">${txt}${marca}</td>`;
         fila.push(txt);
       }
       total=Math.round(total*100)/100;
       fila.push(total);if(modo==='trabajado')fila.push(faltas);exp.push(fila);
-      body+=`<tr><td style="position:sticky;left:0;z-index:2;background:#fff;font-size:11px;font-weight:500;padding-left:8px;white-space:nowrap">${p.nombre.split(' ').slice(0,2).join(' ')}<br><span style="font-size:9px;color:var(--gris-m)">${p.cargo}·${p.tipo||''}</span></td>${tds}<td class="tc" style="font-weight:700;font-size:11px;color:var(--azul)">${total}</td>${modo==='trabajado'?`<td class="tc" style="font-size:11px;font-weight:700;color:${faltas?'var(--rojo)':'var(--gris-m)'}">${faltas||'—'}</td>`:''}</tr>`;
+      body+=`<tr><td style="position:sticky;left:0;z-index:2;background:#fff;font-size:11px;font-weight:500;padding-left:8px;white-space:nowrap">${p.nombre.split(' ').slice(0,2).join(' ')}<br><span style="font-size:9px;color:var(--gris-m)">${p.cargo}·${p.tipo||''}</span>${otSinAval>0?`<span style="display:inline-block;margin-left:5px;font-size:9px;font-weight:700;color:#fff;background:${otPend>=otSinAval-0.001?'#e0a100':'var(--rojo)'};border-radius:8px;padding:0 6px;cursor:help" title="${escH('Tiempo extra sin aval en este período — '+otDias.join(' · '))}">⏱ ${fmtDur(otSinAval)} sin aval</span>`:''}</td>${tds}<td class="tc" style="font-weight:700;font-size:11px;color:var(--azul)">${total}</td>${modo==='trabajado'?`<td class="tc" style="font-size:11px;font-weight:700;color:${faltas?'var(--rojo)':'var(--gris-m)'}">${faltas||'—'}</td>`:''}</tr>`;
     });
     wrap.innerHTML=`<table class="malla-table" style="table-layout:auto;min-width:${nDias*46+200}px"><thead><tr>${th1}</tr><tr>${th2}</tr></thead><tbody>${body}</tbody></table>`;
     window._mesExport={rows:exp,nombre:`mensual_${tienda==='all'?'todas':tienda.replace(/\s/g,'_')}_${mesSel}${periodo!=='mes'?'_semana_'+periodo:''}_${modo}`};
@@ -3569,19 +3615,44 @@ async function cargarListaRegistrosManuales(){
   const items=[];snaps.forEach(d=>items.push({id:d.id,...d.data()}));
   items.sort((a,b)=>b.fecha?.localeCompare(a.fecha||'')||0);
   if(!items.length){list.innerHTML='<div style="font-size:12px;color:var(--gris-m)">Sin solicitudes.</div>';return;}
-  list.innerHTML='';
-  items.slice(0,8).forEach(r=>{
-    const pill=r.estado==='aprobada'?'p-ok':r.estado==='rechazada'?'p-rej':'p-pend';
-    const label=r.estado==='aprobada'?'Aprobado':r.estado==='rechazada'?'Rechazado':'Pendiente';
+  list.innerHTML='';MIS_MANUALES.clear();
+  items.slice(0,20).forEach(r=>{
+    MIS_MANUALES.set(r.id,r);
+    const elim=r.eliminacionEstado;
+    const pill=r.estado==='eliminada'?'p-rej':r.estado==='aprobada'?'p-ok':r.estado==='rechazada'?'p-rej':'p-pend';
+    const label=r.estado==='eliminada'?'Eliminado':r.estado==='aprobada'?'Aprobado':r.estado==='rechazada'?'Rechazado':'Pendiente';
+    let extra='';
+    if(r.estado==='eliminada')extra=`<div class="appr-detail" style="margin-top:4px">🗑 Eliminado con aprobación de la Directora · ${escH(r.eliminacionMotivo||'')}</div>`;
+    else if(r.estado==='aprobada'){
+      if(elim==='pendiente')extra=`<div class="appr-detail" style="margin-top:4px;color:var(--am-t)">🗑 Eliminación pendiente de la Directora · ${escH(r.eliminacionMotivo||'')}</div>`;
+      else{
+        if(elim==='rechazada')extra=`<div class="appr-detail" style="margin-top:4px;color:var(--rojo)">La Directora no aprobó eliminarlo: ${escH(r.eliminacionMotivoRechazo||'sin motivo')}</div>`;
+        extra+=`<div class="appr-btns" style="margin-top:6px"><button class="btn-sm-no" data-id="${escH(r.id)}" onclick="solicitarEliminarManual(this)">🗑 Solicitar eliminación</button></div>`;
+      }
+    }
     const div=document.createElement('div');div.className='appr-card';
-    div.innerHTML=`<div class="appr-head"><div><div class="appr-name">${r.nombre} · ${r.tipoLabel}</div><div class="appr-detail">${r.fecha} · ${r.hora} · ${r.motivo}</div></div><span class="pill ${pill}">${label}</span></div>`;
+    div.innerHTML=`<div class="appr-head"><div><div class="appr-name">${escH(r.nombre)} · ${escH(r.tipoLabel||r.tipo)}</div><div class="appr-detail">${escH(r.fecha)} · ${escH(r.hora)} · ${escH(r.motivo)}</div></div><span class="pill ${pill}">${label}</span></div>${extra}`;
     list.appendChild(div);
   });
 }
 
+// El gerente pide eliminar un registro manual ya aprobado: el registro se mantiene hasta que la Directora lo apruebe.
+window.solicitarEliminarManual=async(btn)=>{
+  const id=btn.dataset.id,r=MIS_MANUALES.get(id);
+  if(!r||r.estado!=='aprobada'||r.eliminacionEstado==='pendiente')return;
+  const motivo=(prompt(`Motivo para eliminar el registro manual de ${r.nombre}\n(${r.tipoLabel||r.tipo} · ${r.fecha} · ${r.hora}).\n\nLa Directora debe aprobarlo; mientras tanto el registro se mantiene.`)||'').trim();
+  if(!motivo)return;
+  btn.disabled=true;
+  try{
+    await conTiempo(()=>updateDoc(doc(db,'registros-manuales',id),{eliminacionEstado:'pendiente',eliminacionMotivo:motivo,eliminacionSolicitadaPor:curUser.uid,eliminacionSolicitadaEn:new Date().toISOString(),eliminacionMotivoRechazo:null}),30000);
+    showOk('rm-ok','✓ Solicitud de eliminación enviada a la Directora de Operaciones.');
+    cargarListaRegistrosManuales();
+  }catch(e){console.error('[solicitar eliminación]',e);btn.disabled=false;alert('No se pudo enviar la solicitud.\n\nMotivo: '+detalleError(e));}
+};
+
 // En dashboard directora — registros manuales pendientes
 // Solicitudes pendientes cargadas en pantalla (los botones solo llevan el identificador, nunca el nombre)
-const SOL_MANUALES=new Map(),REG_MANUAL_CREADOS=new Set();
+const SOL_MANUALES=new Map(),REG_MANUAL_CREADOS=new Map(),ELIM_MANUALES=new Map(),MIS_MANUALES=new Map();
 const conTiempo=(fn,ms)=>Promise.race([fn(),new Promise((_,rej)=>setTimeout(()=>rej(new Error('Firebase no respondió en '+Math.round(ms/1000)+' segundos. Revisa la conexión e inténtalo de nuevo.')),ms))]);
 const detalleError=e=>(e&&e.code?e.code+' — ':'')+(e&&e.message?e.message:String(e));
 
@@ -3625,13 +3696,13 @@ window.aprobarRegistroManual=async(btn)=>{
   try{
     await conTiempo(async()=>{
       if(!REG_MANUAL_CREADOS.has(id)){   // si un intento anterior se quedó a medias, no se vuelve a crear el registro
-        await addDoc(collection(db,'registros'),{
+        const refReg=await addDoc(collection(db,'registros'),{
           cedula:r.cedula!=null?r.cedula:(r.empId||''),nombre:r.nombre||'',tienda:r.tienda||'',tipo:r.tipo||'',hora:r.hora||'',fecha:r.fecha||'',
           verificado:true,manual:true,timestamp:serverTimestamp()
         });
-        REG_MANUAL_CREADOS.add(id);
+        REG_MANUAL_CREADOS.set(id,refReg.id);   // se recuerda cuál registro se creó, para poder eliminarlo con precisión si hiciera falta
       }
-      await updateDoc(doc(db,'registros-manuales',id),{estado:'aprobada',aprobadoPor:curUser.uid});
+      await updateDoc(doc(db,'registros-manuales',id),{estado:'aprobada',aprobadoPor:curUser.uid,registroId:REG_MANUAL_CREADOS.get(id)||null});
     },30000);
     try{
       await addDoc(collection(db,'notificaciones'),{
@@ -3667,6 +3738,85 @@ window.rechazarRegistroManual=async(btn)=>{
     card.querySelector('.pill').textContent='Rechazado';
     botones.innerHTML='<span style="font-size:11px;color:var(--rojo)">✗ Rechazado</span>';
   }catch(e){console.error('[rechazar registro manual]',e);alert('No se pudo rechazar el registro.\n\nMotivo: '+detalleError(e));}
+};
+
+// Eliminaciones de registros manuales (ya aprobados) que esperan a la Directora
+async function cargarEliminacionesManualesDirectora(){
+  const div=document.getElementById('dash-elim-manuales');if(!div)return;
+  const snaps=await getDocs(query(collection(db,'registros-manuales'),where('eliminacionEstado','==','pendiente')));
+  div.innerHTML='';ELIM_MANUALES.clear();
+  if(snaps.empty){div.innerHTML='<div style="font-size:12px;color:var(--gris-m)">Sin solicitudes de eliminación.</div>';return;}
+  snaps.forEach(d=>{
+    const r=d.data();ELIM_MANUALES.set(d.id,r);
+    const card=document.createElement('div');card.className='appr-card';card.style.borderLeft='3px solid var(--rojo)';
+    card.innerHTML=`
+      <div class="appr-head">
+        <div>
+          <div class="appr-name">${escH(r.nombre)}</div>
+          <div class="appr-detail">${escH(r.tienda)} · ${escH(r.fecha)} · <strong>${escH(r.tipoLabel||r.tipo)}</strong> · ${escH(r.hora)}<br>
+            Registro manual que se quiere eliminar<br><em>Motivo: ${escH(r.eliminacionMotivo||'')}</em></div>
+        </div>
+        <span class="pill p-pend">Por aprobar</span>
+      </div>
+      <div class="appr-btns" style="margin-top:6px">
+        <button class="btn-sm-ok" data-id="${escH(d.id)}" onclick="aprobarEliminarManual(this)">✓ Aprobar eliminación</button>
+        <button class="btn-sm-no" data-id="${escH(d.id)}" onclick="rechazarEliminarManual(this)">✗ Rechazar</button>
+      </div>`;
+    div.appendChild(card);
+  });
+}
+
+window.aprobarEliminarManual=async(btn)=>{
+  const id=btn.dataset.id,r=ELIM_MANUALES.get(id),card=btn.closest('.appr-card'),botones=btn.closest('.appr-btns'),textoOriginal=btn.textContent;
+  if(!r){alert('Esta solicitud no está cargada en pantalla. Actualiza la página e inténtalo de nuevo.');return;}
+  if(!confirm(`¿Aprobar la eliminación de este registro manual?\n\n${r.nombre} · ${r.tienda}\n${r.tipoLabel||r.tipo} · ${r.fecha} · ${r.hora}\nMotivo: ${r.eliminacionMotivo||''}\n\nSe borra el registro de entrada/salida y se recalculan las horas de ese día.`))return;
+  btn.disabled=true;btn.textContent='Eliminando...';
+  try{
+    let borrados=[];
+    await conTiempo(async()=>{
+      // 1. Localizar el registro que se creó al aprobar (directo por su identificador; en aprobaciones antiguas, por sus datos)
+      const hallados=[];
+      if(r.registroId){const sr=await getDoc(doc(db,'registros',r.registroId));if(sr.exists())hallados.push({id:r.registroId,d:sr.data()});}
+      if(!hallados.length){
+        const claves=[...new Set([r.cedula,String(r.cedula),...(isNaN(Number(r.cedula))?[]:[Number(r.cedula)])])];
+        for(const k of claves){
+          const sn=await getDocs(query(collection(db,'registros'),where('cedula','==',k),where('fecha','==',r.fecha)));
+          sn.forEach(x=>{const dd=x.data();if(dd.manual===true&&dd.tipo===r.tipo&&dd.hora===r.hora&&!hallados.some(h=>h.id===x.id))hallados.push({id:x.id,d:dd});});
+        }
+      }
+      // 2. Eliminarlo (si ya no existe, solo se cierra la solicitud: así se puede reintentar sin riesgo)
+      const {deleteDoc:eliminar}=await import("https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js");
+      for(const h of hallados)await eliminar(doc(db,'registros',h.id));
+      borrados=hallados;
+      // 3. Dejar constancia en la solicitud (se conserva una copia de lo eliminado)
+      await updateDoc(doc(db,'registros-manuales',id),{estado:'eliminada',eliminacionEstado:'aprobada',eliminacionResueltaPor:curUser.uid,eliminacionResueltaEn:new Date().toISOString(),
+        registroEliminado:hallados.map(h=>({id:h.id,cedula:h.d.cedula,nombre:h.d.nombre,tienda:h.d.tienda,tipo:h.d.tipo,hora:h.d.hora,fecha:h.d.fecha}))});
+    },30000);
+    try{
+      await addDoc(collection(db,'notificaciones'),{tienda:r.tienda||'',tipo:'registro-manual-eliminado',
+        mensaje:`🗑 Eliminación aprobada: registro manual de ${r.nombre||''} — ${r.tipoLabel||r.tipo} ${r.fecha} ${r.hora}`,fecha:new Date().toISOString(),leida:false,timestamp:serverTimestamp()});
+    }catch(e){console.warn('No se pudo notificar al gerente',e);}
+    card.querySelector('.pill').className='pill p-rej';card.querySelector('.pill').textContent='Eliminado';
+    botones.innerHTML=`<span style="font-size:11px;color:var(--rojo)">🗑 ${borrados.length?'Registro eliminado':'El registro ya no existía; solicitud cerrada'} — gerente notificado</span>`;
+  }catch(e){
+    console.error('[eliminar registro manual]',e);btn.disabled=false;btn.textContent=textoOriginal;
+    alert('No se pudo eliminar el registro.\n\nMotivo: '+detalleError(e)+'\n\nPuedes volver a intentarlo: no se duplica ni se pierde nada.');
+  }
+};
+
+window.rechazarEliminarManual=async(btn)=>{
+  const id=btn.dataset.id,r=ELIM_MANUALES.get(id),card=btn.closest('.appr-card'),botones=btn.closest('.appr-btns');
+  if(!r){alert('Esta solicitud no está cargada en pantalla. Actualiza la página e inténtalo de nuevo.');return;}
+  const motivo=(prompt('Motivo por el que NO se elimina el registro:')||'').trim();if(!motivo)return;
+  try{
+    await conTiempo(()=>updateDoc(doc(db,'registros-manuales',id),{eliminacionEstado:'rechazada',eliminacionMotivoRechazo:motivo,eliminacionResueltaPor:curUser.uid,eliminacionResueltaEn:new Date().toISOString()}),30000);
+    try{
+      await addDoc(collection(db,'notificaciones'),{tienda:r.tienda||'',tipo:'registro-manual-eliminacion-rechazada',
+        mensaje:`✗ No se aprobó eliminar el registro manual de ${r.nombre||''} (${r.fecha} ${r.hora}). Motivo: ${motivo}`,fecha:new Date().toISOString(),leida:false,timestamp:serverTimestamp()});
+    }catch(e){console.warn('No se pudo notificar al gerente',e);}
+    card.querySelector('.pill').className='pill p-ok';card.querySelector('.pill').textContent='Se mantiene';
+    botones.innerHTML='<span style="font-size:11px;color:var(--gris-m)">✗ Eliminación rechazada — el registro se mantiene</span>';
+  }catch(e){console.error('[rechazar eliminación]',e);alert('No se pudo registrar la decisión.\n\nMotivo: '+detalleError(e));}
 };
 
 // ── MALLAS GUARDADAS ──
@@ -4163,6 +4313,7 @@ async function loadDashboard(){
   await cargarRegistroDia();
   await cargarExtrasDirectora();
   await cargarRegistrosManualesDirectora();
+  await cargarEliminacionesManualesDirectora();
   const qm=query(collection(db,'mallas'),where('estado','==','pendiente'));
   const snapM=await getDocs(qm);
   document.getElementById('dm-mallas').textContent=snapM.size;
@@ -4381,6 +4532,22 @@ function loadTiendasSelect(){
 }
 
 // ── HELPERS RECARGOS ──
+// Redondeo de horas del reporte de nómina: a medias horas (0,5) y con coma decimal (1,0 · 1,5)
+const redondearHoras=(v,modo)=>{
+  if(v==null||isNaN(v))return v;
+  switch(modo){
+    case 'cercano':return Math.round(v*2)/2;
+    case 'arriba':return Math.ceil(v*2-1e-9)/2;
+    case 'abajo':return Math.floor(v*2+1e-9)/2;
+    default:return +(+v).toFixed(2);
+  }
+};
+const fmtHoras=(v,modo)=>{
+  const r=redondearHoras(v,modo);
+  if(r==null||isNaN(r)||r<=0)return '—';
+  return (modo==='exacto'?String(+r.toFixed(2)):r.toFixed(1)).replace('.',',');
+};
+
 window.generarReporte=async()=>{
   const fechaIni=document.getElementById('rep-fecha-ini').value;
   const fechaFin=document.getElementById('rep-fecha-fin').value;
@@ -4419,19 +4586,22 @@ window.generarReporte=async()=>{
       mallasPeriodo.push({...m,_lunes:lun});
   });
 
-  // Registros reales del rango
-  const snapR=await getDocs(collection(db,'registros'));
+  // Registros reales del rango. La fecha guardada es UTC (lo registrado después de las 7 pm queda con la del día siguiente):
+  // se piden con un día de margen y se ubican por su hora real.
+  const snapR=await getDocs(query(collection(db,'registros'),where('fecha','>=',isoDate(sumaDias(new Date(fechaIni+'T12:00:00'),-1))),where('fecha','<=',isoDate(sumaDias(new Date(fechaFin+'T12:00:00'),1)))));
   const registros={};
   snapR.forEach(d=>{
     const r=d.data();
-    if(!r.fecha)return;
-    if(r.fecha<fechaIni||r.fecha>fechaFin)return;
+    if(!r.fecha||r.verificado===false)return;
+    const fLocal=fechaLocalRegistro(r);
+    if(fLocal<fechaIni||fLocal>fechaFin)return;
     const k=r.cedula||r.nombre;
     if(!registros[k])registros[k]={};
-    if(!registros[k][r.fecha])registros[k][r.fecha]={entrada:null,salida:null,almSal:null,almReg:null};
-    const reg=registros[k][r.fecha];
-    if(r.tipo==='entrada')reg.entrada=r.hora;
-    if(r.tipo==='salida')reg.salida=r.hora;
+    if(!registros[k][fLocal])registros[k][fLocal]={entrada:null,salida:null,almSal:null,almReg:null};
+    const reg=registros[k][fLocal];
+    const mh=parse12to24Min(r.hora);
+    if(r.tipo==='entrada'&&(!reg.entrada||(mh!==null&&mh<parse12to24Min(reg.entrada))))reg.entrada=r.hora;   // la entrada más temprana
+    if(r.tipo==='salida'&&(!reg.salida||(mh!==null&&mh>parse12to24Min(reg.salida))))reg.salida=r.hora;      // la salida más tardía
     if(r.tipo==='alm-sal')reg.almSal=r.hora;
     if(r.tipo==='alm-reg')reg.almReg=r.hora;
   });
@@ -4473,7 +4643,7 @@ window.generarReporte=async()=>{
       const k=empId;
       if(!resultado[k])resultado[k]={
         cedula:p.cedula||empId,nombre:p.nombre,tienda:m.tienda,
-        cargo:p.cargo,tipo:p.tipo,retiro:null,
+        cargo:p.cargo,tipo:p.tipo,retiro:null,extrasAplicadas:false,
         hTrab:0,HRN:0,HRD:0,HED:0,HEN:0,HEDD:0,HEND:0,
         diasAus:0,tiposAus:[],faltas:0,diasTrab:0
       };
@@ -4521,7 +4691,8 @@ window.generarReporte=async()=>{
 
       // Extras aprobadas para esta persona en este mes
       const extPer=extras[empId]||extras[p.cedula]||[];
-      if(!esGer){
+      if(!esGer&&!res.extrasAplicadas){
+        res.extrasAplicadas=true;   // el rango puede cubrir varias mallas: las extras se cuentan una sola vez
         extPer.forEach(ext=>{
           const fechaExt=new Date(ext.fecha+'T12:00:00');
           const jsDay=fechaExt.getDay();
@@ -4548,18 +4719,27 @@ window.generarReporte=async()=>{
   console.log('Registros personas:',Object.keys(registros).length);
   console.log('Resultado personas:',Object.keys(resultado).length);
 
-  // Renderizar
+  // Se guarda el resultado y se pinta (el redondeo se puede cambiar sin volver a calcular)
+  window._repEstado={resultado,sinMallas:mallasPeriodo.length===0};
+  pintarReporte();
+};
+
+window.pintarReporte=()=>{
+  const est=window._repEstado;if(!est)return;
+  const {resultado,sinMallas}=est;
+  const tiendaFiltro=document.getElementById('rep-tienda').value;
+  const modo=document.getElementById('rep-redondeo').value;
+  const tbody=document.getElementById('rep-body');
   tbody.innerHTML='';
   const filas=Object.values(resultado).filter(r=>tiendaFiltro==='all'||r.tienda===tiendaFiltro);
   if(!filas.length){
-    const diagMsg=mallasPeriodo.length===0
+    const diagMsg=sinMallas
       ?'No hay mallas aprobadas para este rango de fechas. Verifica que la malla de la semana esté aprobada.'
       :'Sin registros procesados. Verifica en la consola del navegador (F12) para más detalle.';
     tbody.innerHTML=`<tr><td colspan="16" style="text-align:center;padding:1.5rem;color:var(--gris-m);font-size:12px">${diagMsg}</td></tr>`;
     return;
   }
-  const rnd=v=>v>0?+(v.toFixed(2)):null;
-  const fmt=v=>v!=null?v:'—';
+  const fh=v=>fmtHoras(v,modo);
   filas.forEach(r=>{
     const esGer=r.cargo==='GERENTE'||r.cargo==='SUBGERENTE';
     const total=r.diasTrab+r.diasAus+r.faltas;
@@ -4569,13 +4749,13 @@ window.generarReporte=async()=>{
       <td style="font-size:11px;font-weight:500">${r.nombre}</td>
       <td style="font-size:10px;color:var(--gris-m)">${r.tienda}</td>
       <td class="tc"><span class="pill ${esGer?'p-ger':r.tipo==='TC'?'p-tc':'p-mt'}">${esGer?r.cargo:r.tipo}</span></td>
-      <td class="tc" style="font-weight:700;color:var(--verde-t)">${fmt(rnd(r.hTrab))}</td>
-      <td class="tc" style="color:var(--am-t)">${esGer?'—':fmt(rnd(r.HRN))}</td>
-      <td class="tc num-dom">${esGer?'—':fmt(rnd(r.HRD))}</td>
-      <td class="tc num-ot">${esGer?'D&C':fmt(rnd(r.HED))}</td>
-      <td class="tc num-ot">${esGer?'D&C':fmt(rnd(r.HEN))}</td>
-      <td class="tc num-ot">${esGer?'D&C':fmt(rnd(r.HEDD))}</td>
-      <td class="tc num-ot">${esGer?'D&C':fmt(rnd(r.HEND))}</td>
+      <td class="tc" style="font-weight:700;color:var(--verde-t)">${fh(r.hTrab)}</td>
+      <td class="tc" style="color:var(--am-t)">${esGer?'—':fh(r.HRN)}</td>
+      <td class="tc num-dom">${esGer?'—':fh(r.HRD)}</td>
+      <td class="tc num-ot">${esGer?'D&C':fh(r.HED)}</td>
+      <td class="tc num-ot">${esGer?'D&C':fh(r.HEN)}</td>
+      <td class="tc num-ot">${esGer?'D&C':fh(r.HEDD)}</td>
+      <td class="tc num-ot">${esGer?'D&C':fh(r.HEND)}</td>
       <td class="tc num-aus">${r.diasAus||'—'}</td>
       <td class="tc" style="font-size:10px;color:var(--gris-m)">${[...new Set(r.tiposAus),...(r.cumples?['CUMPLEAÑOS'+(r.cumples>1?' ×'+r.cumples:'')]:[])].join(', ')||'—'}</td>
       <td class="tc" style="font-size:10px;font-weight:700;color:var(--rojo)">${r.retiro?`${RETIRO[r.retiro.tipo].txt} · último día ${fmtDM(isoDate(sumaDias(new Date(r.retiro.desde+'T12:00:00'),-1)))}`:'—'}</td>
@@ -4587,7 +4767,8 @@ window.generarReporte=async()=>{
 
 window.exportarCSV=async(modo='compacto')=>{
   const rango=window._repRango||{ini:'',fin:''};
-  const nombre=`nomina_AGC_${rango.ini}_${rango.fin}`;
+  const modoRed=document.getElementById('rep-redondeo').value;
+  const nombre=`nomina_AGC_${rango.ini}_${rango.fin}_${modoRed==='exacto'?'sin_redondeo':'redondeo_'+modoRed}`;
   if(modo==='compacto'){
     // Una fila por persona con totales del rango
     const rows=[['Cédula','Nombre','Tienda','Tipo contrato','Hrs trabajadas','HRN','HRD','HED','HEN','HEDD','HEND','Días ausencia','Tipo ausencia','Retiro','Faltas','% Asistencia']];
@@ -4600,23 +4781,25 @@ window.exportarCSV=async(modo='compacto')=>{
     // Una fila por persona por día
     const tiendaFiltro=document.getElementById('rep-tienda').value;
     const rows=[['Fecha','Cédula','Nombre','Tienda','Tipo contrato','Entrada','Sal. alm.','Reg. alm.','Salida','Hrs trabajadas','Tardanza (min)','Manual','Estado']];
-    const snapR=await getDocs(collection(db,'registros'));
+    const snapR=await getDocs(query(collection(db,'registros'),where('fecha','>=',isoDate(sumaDias(new Date(rango.ini+'T12:00:00'),-1))),where('fecha','<=',isoDate(sumaDias(new Date(rango.fin+'T12:00:00'),1)))));
     const regs=[];
     snapR.forEach(d=>{
       const r=d.data();
-      if(!r.fecha||r.fecha<rango.ini||r.fecha>rango.fin)return;
+      if(!r.fecha||r.verificado===false)return;
+      const fLocal=fechaLocalRegistro(r);   // la fecha guardada es UTC: se usa la hora real del registro
+      if(fLocal<rango.ini||fLocal>rango.fin)return;
       if(tiendaFiltro!=='all'&&r.tienda!==tiendaFiltro)return;
-      regs.push(r);
+      regs.push({...r,_f:fLocal});
     });
     // Agrupar por persona y fecha
     const porPF={};
     regs.forEach(r=>{
-      const k=`${r.fecha}__${r.cedula||r.nombre}`;
-      if(!porPF[k])porPF[k]={fecha:r.fecha,cedula:r.cedula||'—',nombre:r.nombre,tienda:r.tienda,tipo:'—',entrada:'',almSal:'',almReg:'',salida:'',tardanza:0,manual:r.manual?'Sí':'No'};
+      const k=`${r._f}__${r.cedula||r.nombre}`;
+      if(!porPF[k])porPF[k]={fecha:r._f,cedula:r.cedula||'—',nombre:r.nombre,tienda:r.tienda,tipo:'—',entrada:'',almSal:'',almReg:'',salida:'',tardanza:0,manual:r.manual?'Sí':'No'};
       if(r.tipo==='entrada'){porPF[k].entrada=r.hora;porPF[k].tardanza=r.tardanza||0;}
       if(r.tipo==='alm-sal')porPF[k].almSal=r.hora;
       if(r.tipo==='alm-reg')porPF[k].almReg=r.hora;
-      if(r.tipo==='salida')porPF[k].salida=r.hora;
+      if(r.tipo==='salida'){porPF[k].salida=r.hora;porPF[k].almDesc=r.almuerzoDescontado||0;}
       if(r.manual)porPF[k].manual='Sí';
     });
     // Obtener tipo de contrato
@@ -4624,8 +4807,15 @@ window.exportarCSV=async(modo='compacto')=>{
     const pers={};snapP.forEach(d=>{const p=d.data();pers[p.cedula||d.id]=p.tipo;});
     Object.values(porPF).sort((a,b)=>a.fecha.localeCompare(b.fecha)||a.nombre.localeCompare(b.nombre)).forEach(r=>{
       const tipo=pers[r.cedula]||'—';
-      // Calcular horas del día aproximadas
-      const hTrab=r.entrada&&r.salida?((new Date(`1970-01-01T${r.salida.replace(/\s?(am|pm)/i,'')}`)- new Date(`1970-01-01T${r.entrada.replace(/\s?(am|pm)/i,'')}`))/(1000*3600)).toFixed(2):'—';
+      // Horas del día: de la entrada a la salida, menos el almuerzo (el descontado en la salida o, en registros antiguos, el marcado)
+      const eMin=parse12to24Min(r.entrada),sMin=parse12to24Min(r.salida);
+      let hDia=null;
+      if(r.entrada&&r.salida&&eMin!==null&&sMin!==null&&sMin>eMin){
+        let alm=r.almDesc||0;
+        if(r.almSal&&r.almReg){const a1=parse12to24Min(r.almSal),a2=parse12to24Min(r.almReg);if(a1!==null&&a2!==null&&a2>a1)alm=(a2-a1)/60;}
+        hDia=Math.max(0,(sMin-eMin)/60-alm);
+      }
+      const hTrab=hDia==null?'—':fmtHoras(hDia,modoRed);
       rows.push([r.fecha,r.cedula,r.nombre,r.tienda,tipo,r.entrada||'—',r.almSal||'—',r.almReg||'—',r.salida||'—',hTrab,r.tardanza||'—',r.manual,'Verificado']);
     });
     descargarCSV(rows,nombre+'_por_dia');
