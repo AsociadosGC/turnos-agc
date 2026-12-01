@@ -541,6 +541,10 @@ body{font-family:var(--font);background:var(--bg);min-height:100vh;color:#1a1a2e
           <button class="btn-s" onclick="generarMalla()">Cargar equipo</button>
         </div>
         <div id="malla-aviso" style="display:none;margin-bottom:1rem"></div>
+        <div id="m-filtro-wrap" style="display:none;align-items:center;gap:12px;margin-bottom:10px;flex-wrap:wrap">
+          <div class="fg" style="margin-bottom:0;min-width:240px"><label>Filtrar por cargo</label><select id="m-filtro-cargo" onchange="aplicarFiltroCargoMalla()"></select></div>
+          <div id="m-filtro-resumen" style="font-size:11px;color:var(--gris-m);flex:1;min-width:220px;padding-top:16px;line-height:1.4"></div>
+        </div>
         <div style="overflow-x:auto">
           <table class="malla-table" id="malla-tabla">
             <thead><tr id="malla-thead-row">
@@ -1086,7 +1090,7 @@ const db=getFirestore(fbApp);
 const JORNADA_MAX={TC:42,MT:21,GERENTE:999,SUBGERENTE:999};
 
 // Versión del aplicativo: se muestra en el encabezado y en la pantalla de ingreso para confirmar que se cargó la última
-const APP_VERSION='2026-12-01 15:20';
+const APP_VERSION='2026-12-01 16:43';
 ['app-version','login-version'].forEach(id=>{const e=document.getElementById(id);if(e)e.textContent='v '+APP_VERSION;});
 
 // ── CARGOS ──
@@ -1716,7 +1720,7 @@ window.generarMalla=async(mallaIdEditar=null)=>{
 
   rosterMalla.forEach(p=>{
     const diaDescanso=getDiaDescanso(curTienda,p.cargo);
-    const tr=document.createElement('tr');
+    const tr=document.createElement('tr');tr.dataset.cargo=p.cargo;
     const nombreCorto=p.nombre.split(' ').slice(0,2).join(' ');
     const esOtrosi=p.otrosiActivo&&p.otrosiHasta&&new Date(p.otrosiHasta)>=new Date(semana);
     const tipoEfectivo=esOtrosi?'TC':p.tipo;
@@ -1742,7 +1746,25 @@ window.generarMalla=async(mallaIdEditar=null)=>{
   });
 
   document.getElementById('m-hours').style.display='flex';
+  prepararFiltroCargoMalla();
   calcTotalMalla();
+};
+
+// Filtro por cargo del editor de malla: solo oculta filas. Todas siguen en la malla que se guarda, en los totales y en la dotación.
+window.prepararFiltroCargoMalla=()=>{
+  const sel=document.getElementById('m-filtro-cargo'),wrap=document.getElementById('m-filtro-wrap'),previo=sel.value;
+  const cuenta={};rosterMalla.forEach(p=>{cuenta[p.cargo]=(cuenta[p.cargo]||0)+1;});
+  const cargos=Object.keys(cuenta).sort((a,b)=>(ORDEN_CARGO[a]??99)-(ORDEN_CARGO[b]??99));
+  sel.innerHTML=`<option value="all">Todos los cargos (${rosterMalla.length})</option>`+cargos.map(c=>{const d=CARGOS.find(x=>x.id===c);return `<option value="${escH(c)}">${escH(d?d.plural:c)} (${cuenta[c]})</option>`;}).join('');
+  sel.value=cargos.includes(previo)?previo:'all';
+  wrap.style.display=cargos.length>1?'flex':'none';
+  aplicarFiltroCargoMalla();
+};
+window.aplicarFiltroCargoMalla=()=>{
+  const v=document.getElementById('m-filtro-cargo').value;
+  let vis=0;
+  document.querySelectorAll('#malla-body tr[data-cargo]').forEach(tr=>{const ok=v==='all'||tr.dataset.cargo===v;tr.style.display=ok?'':'none';if(ok)vis++;});
+  document.getElementById('m-filtro-resumen').textContent=v==='all'?'':`Mostrando ${vis} de ${rosterMalla.length} personas. Las demás siguen en la malla y cuentan en los totales, las horas extra y la dotación.`;
 };
 
 window.onMallaChange=sel=>{
