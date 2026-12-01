@@ -505,7 +505,13 @@ body{font-family:var(--font);background:var(--bg);min-height:100vh;color:#1a1a2e
                   <option value="1.5">1,5 horas</option>
                   <option value="2">2 horas</option>
                   <option value="2.5">2,5 horas</option>
-                </select></div>
+                  <option value="3">3 horas</option>
+                  <option value="3.5">3,5 horas</option>
+                  <option value="4">4 horas</option>
+                  <option value="4.5">4,5 horas</option>
+                  <option value="5">5 horas</option>
+                </select>
+                <div style="font-size:10px;color:var(--gris-m);margin-top:4px;line-height:1.4">Para un turno partido, elige la duración del descanso entre las dos jornadas.</div></div>
             </div>
           </div>
           <div class="horas-calc">
@@ -1032,6 +1038,7 @@ const jsArg=t=>JSON.stringify(String(t==null?'':t)).replace(/&/g,'&amp;').replac
 // ── ALMUERZO ──
 const fmtDurAlm=h=>{h=Number(h)||0;return h===0.5?'30 min':(Number.isInteger(h)?h:String(h).replace('.',','))+'h';};
 // Una hora cuenta como "en almuerzo" si la persona está ausente más de la mitad de esa hora
+const etqDescanso=t=>(t.durAlm>=3?'Partido':'Alm');   // un descanso largo indica un turno partido
 function horaEnAlmuerzo(t,h){
   if(!t||t.tieneAlm!=='si'||!t.salAlm)return false;
   const ini=parseT(t.salAlm),fin=ini+(t.durAlm||0)*60;
@@ -1077,7 +1084,7 @@ const db=getFirestore(fbApp);
 const JORNADA_MAX={TC:42,MT:21,GERENTE:999,SUBGERENTE:999};
 
 // Versión del aplicativo: se muestra en el encabezado y en la pantalla de ingreso para confirmar que se cargó la última
-const APP_VERSION='2026-11-29 14:15';
+const APP_VERSION='2026-12-01 13:44';
 ['app-version','login-version'].forEach(id=>{const e=document.getElementById(id);if(e)e.textContent='v '+APP_VERSION;});
 
 // ── CARGOS ──
@@ -1536,7 +1543,7 @@ function renderTurnos(){
   if(turnosCache.length===0){list.innerHTML='<div style="font-size:12px;color:var(--gris-m)">Sin turnos configurados. Crea el primero.</div>';return;}
   list.innerHTML='';
   turnosCache.forEach(t=>{
-    const alm=t.tieneAlm==='si'?` · Alm ${fmt12(t.salAlm)} (${fmtDurAlm(t.durAlm)})`:'· Sin alm.';
+    const alm=t.tieneAlm==='si'?` · ${etqDescanso(t)} ${fmt12(t.salAlm)} (${fmtDurAlm(t.durAlm)})`:'· Sin alm.';
     const row=document.createElement('div');row.className='turno-row';
     row.innerHTML=`<div class="t-name">${t.nombre}</div><div class="t-hours">${fmt12(t.entrada)} – ${fmt12(t.salida)}${alm} · <strong>${t.horas}h</strong></div><button class="btn-deact" onclick="eliminarTurno('${t.id}')">Eliminar</button>`;
     list.appendChild(row);
@@ -1586,6 +1593,10 @@ window.guardarTurno=async()=>{
   const horasEl=document.getElementById('t-horas-calc').textContent;
   const horas=parseFloat(horasEl)||0;
   if(!nombre||!entrada||!salida||horas<=0){alert('Completa todos los campos correctamente');return;}
+  if(conAlm){
+    const a=parseT(salAlm),fin=parseT(salida);
+    if(!salAlm||a<parseT(entrada)||a+durAlm*60>fin){alert('El descanso debe quedar dentro del turno: empieza a las '+(salAlm?fmt12(salAlm):'—')+' y dura '+fmtDurAlm(durAlm)+', pero el turno es de '+fmt12(entrada)+' a '+fmt12(salida)+'. Ajusta la hora de salida a almuerzo o la duración.');return;}
+  }
   await addDoc(collection(db,'turnos-maestros'),{nombre,entrada,salida,tieneAlm,salAlm,durAlm,horas,tienda:curTienda,creado:new Date().toISOString()});
   showOk('t-ok',`✓ Turno "${nombre}" (${horas}h) guardado.`);
   document.getElementById('t-nombre').value='';
@@ -1681,7 +1692,7 @@ window.generarMalla=async(mallaIdEditar=null)=>{
   // Formato: NOMBRE / 8am–5pm | alm 12pm (1h)
   const fmtTurnoOpt=t=>{
     const base=`${fmt12(t.entrada)}–${fmt12(t.salida)}`;
-    const alm=t.tieneAlm==='si'?` | alm ${fmt12(t.salAlm)} (${fmtDurAlm(t.durAlm)})`:'';
+    const alm=t.tieneAlm==='si'?` | ${etqDescanso(t).toLowerCase()} ${fmt12(t.salAlm)} (${fmtDurAlm(t.durAlm)})`:'';
     return `${t.nombre} / ${base}${alm}`;
   };
   const optsTurnos=turnosCache.map(t=>`<option value="${t.id}">${fmtTurnoOpt(t)}</option>`).join('');
@@ -2483,7 +2494,7 @@ function horasTrabajadasDia(regs,turnoMalla){
   else if(turnoMalla&&turnoMalla.tieneAlm==='si')alm=turnoMalla.durAlm||0;
   else{const sr=regs.find(r=>r.tipo==='salida'&&r.almuerzoDescontado>0);if(sr)alm=sr.almuerzoDescontado;}
   const bruto=(sMin-e)/60;
-  return {entrada:e,salida:sMin%1440,horas:Math.round(Math.max(0,bruto-alm)*100)/100,alm,revisar:invertido||bruto<=0||bruto>12};
+  return {entrada:e,salida:sMin%1440,horas:Math.round(Math.max(0,bruto-alm)*100)/100,alm,revisar:invertido||bruto<=0||(bruto-alm)>12};
 }
 
 const abrevHora=t=>{const [h,m]=t.split(':').map(Number);return (h%12||12)+(m?':'+pad2(m):'')+(h<12?'a':'p');};
