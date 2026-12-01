@@ -140,6 +140,7 @@ body{font-family:var(--font);background:var(--bg);min-height:100vh;color:#1a1a2e
 .sel-comp{background:#efe9ff!important;color:#4c3a9e!important}
 .sel-retiro{background:#d4d4de!important;color:#2b2b3d!important;font-weight:700}
 .sel-cumple{background:#ffe8f1!important;color:#a01d5c!important;font-weight:700}
+.sel-off{background:#f1f1f5!important;color:#6b6b80!important;font-weight:700;border:1px dashed #b9b9c9!important}
 .sel-dominical{background:#fff0f0!important;color:#8b0000!important}
 .hours-bar{display:flex;align-items:center;justify-content:space-between;padding:7px 10px;border-radius:8px;font-size:12px;font-weight:500;margin:10px 0}
 .h-ok{background:var(--verde-c);color:var(--verde-t)}.h-warn{background:var(--am-c);color:var(--am-t)}.h-err{background:var(--rojo-c);color:var(--rojo)}
@@ -922,8 +923,9 @@ import { getAuth, signInWithEmailAndPassword, signOut, onAuthStateChanged } from
 import { getFirestore, collection, doc, setDoc, getDoc, getDocs, addDoc, updateDoc, query, where, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
 
 // ── FESTIVOS Y COMPENSATORIOS ──
-const NO_TRABAJO=['DESCANSO','INCAPACIDAD','VACACIONES','PERMISO','COMPENSATORIO','RENUNCIA','TERMINACION','CUMPLEANOS'];
-const AUSENCIA_VISUAL=['INCAPACIDAD','VACACIONES','PERMISO','COMPENSATORIO','RENUNCIA','TERMINACION','CUMPLEANOS'];
+const NO_TRABAJO=['DESCANSO','INCAPACIDAD','VACACIONES','PERMISO','COMPENSATORIO','RENUNCIA','TERMINACION','CUMPLEANOS','OFF'];
+const AUSENCIA_VISUAL=['INCAPACIDAD','VACACIONES','PERMISO','COMPENSATORIO','RENUNCIA','TERMINACION','CUMPLEANOS','OFF'];
+// OFF: la persona aún no ha ingresado (días anteriores a su inicio). No es turno, descanso ni falta, y no puede registrarse.
 // Cumpleaños: día libre (no hay turno ni registro) que NO se descuenta: suma como un día de 7 horas en la malla y en nómina
 const HORAS_CUMPLEANOS=7;
 // Retiro del colaborador (renuncia o terminación de contrato): la persona sigue en la malla por las novedades,
@@ -1015,7 +1017,7 @@ function evaluarJornadaKiosk({ahora,tipo,empId,mallas,turnos,registrosHoy,retiro
   const v=malla.data[empId][(ahora.getDay()+6)%7];
   if(v===undefined||v===null||v==='')return no('sin-turno','No tienes turno asignado hoy en la malla. Avisa al gerente.');
   if(NO_TRABAJO.includes(v)){
-    const q={DESCANSO:'Hoy es tu día de descanso.',COMPENSATORIO:'Hoy es tu descanso compensatorio.',INCAPACIDAD:'Hoy tienes una incapacidad registrada.',CUMPLEANOS:'Hoy es tu día libre por cumpleaños.',RENUNCIA:'Tu renuncia ya está registrada.',TERMINACION:'Tu contrato ya terminó.',VACACIONES:'Hoy tienes vacaciones registradas.',PERMISO:'Hoy tienes un permiso registrado.'}[v];
+    const q={DESCANSO:'Hoy es tu día de descanso.',COMPENSATORIO:'Hoy es tu descanso compensatorio.',INCAPACIDAD:'Hoy tienes una incapacidad registrada.',CUMPLEANOS:'Hoy es tu día libre por cumpleaños.',OFF:'Todavía no inicias labores.',RENUNCIA:'Tu renuncia ya está registrada.',TERMINACION:'Tu contrato ya terminó.',VACACIONES:'Hoy tienes vacaciones registradas.',PERMISO:'Hoy tienes un permiso registrado.'}[v];
     return no('sin-turno',q+' No hay turno activo para registrar.');
   }
   const t=turnos[v];
@@ -1084,7 +1086,7 @@ const db=getFirestore(fbApp);
 const JORNADA_MAX={TC:42,MT:21,GERENTE:999,SUBGERENTE:999};
 
 // Versión del aplicativo: se muestra en el encabezado y en la pantalla de ingreso para confirmar que se cargó la última
-const APP_VERSION='2026-12-01 13:44';
+const APP_VERSION='2026-12-01 13:54';
 ['app-version','login-version'].forEach(id=>{const e=document.getElementById(id);if(e)e.textContent='v '+APP_VERSION;});
 
 // ── CARGOS ──
@@ -1686,6 +1688,7 @@ window.generarMalla=async(mallaIdEditar=null)=>{
     '<option value="VACACIONES">VACACIONES</option>',
     '<option value="PERMISO">PERMISO</option>',
     '<option value="CUMPLEANOS">CUMPLEAÑOS (7h)</option>',
+    '<option value="OFF">OFF (aún no ingresa)</option>',
     '<option value="RENUNCIA">RENUNCIA</option>',
     '<option value="TERMINACION">FIN CONTRATO</option>',
   ].join('');
@@ -1744,6 +1747,11 @@ window.onMallaChange=sel=>{
   const diaDescanso=parseInt(sel.dataset.descanso);
   const col=parseInt(sel.dataset.dia);
   colorSelect(sel,diaDescanso,col);
+  if(sel.value==='OFF'){   // OFF rige desde el lunes hasta ese día (la persona aún no ha ingresado)
+    document.querySelectorAll(`.malla-sel[data-ced="${sel.dataset.ced}"]`).forEach((s2,c)=>{
+      if(c<col){s2.value='OFF';colorSelect(s2,parseInt(s2.dataset.descanso),c);}
+    });
+  }
   if(esRetiro(sel.value)){   // el retiro rige desde ese día hasta el domingo
     document.querySelectorAll(`.malla-sel[data-ced="${sel.dataset.ced}"]`).forEach((s2,c)=>{
       if(c>col){s2.value=sel.value;colorSelect(s2,parseInt(s2.dataset.descanso),c);}
@@ -1757,6 +1765,7 @@ function colorSelect(sel,diaDescanso,col){
   const jsDay=colToJsDay(col);
   sel.className='malla-sel';
   if(esRetiro(val))sel.classList.add('sel-retiro');
+  else if(val==='OFF')sel.classList.add('sel-off');
   else if(val==='CUMPLEANOS')sel.classList.add('sel-cumple');
   else if(val==='DESCANSO')sel.classList.add('sel-descanso');
   else if(val==='COMPENSATORIO')sel.classList.add('sel-comp');
@@ -1817,8 +1826,18 @@ window.calcTotalMalla=()=>{
       const raro=sels.slice(c0).some(x=>!esRetiro(x.value));
       items.push(`<div style="margin-top:3px">🚪 <b>${escH(p.nombre.split(' ').slice(0,2).join(' '))}</b> — ${RETIRO[sels[c0].value].txt}: último día ${ultimo}.${raro?' <span style="color:var(--rojo);font-weight:700">⚠ Tiene turnos después del retiro: revísalo.</span>':''}</div>`);
     });
-    if(items.length){
-      rEl.innerHTML=`<div style="font-size:11px;line-height:1.5;padding:8px 12px;border-radius:8px;background:var(--gris-c);color:var(--azul)">${items.join('')}<div style="margin-top:6px;color:var(--gris-m)">La persona se conserva en la malla (novedades) y desde el día siguiente no puede registrarse en el kiosk. Al terminar con sus novedades, desactívala en Mi equipo.</div></div>`;
+    // Personas que aún no han ingresado (OFF): lunes hasta el día anterior a su inicio
+    const itemsOff=[];
+    rosterMalla.forEach(p=>{
+      const sels=[...document.querySelectorAll(`.malla-sel[data-ced="${p.id}"]`)];
+      const hayOff=sels.some(x=>x.value==='OFF');if(!hayOff)return;
+      const ing=sels.findIndex(x=>x.value!=='OFF');
+      const raro=ing>=0&&sels.slice(ing).some(x=>x.value==='OFF');
+      const cuando=ing<0?'no ingresa en toda esta semana':ing===0?'tiene OFF después de empezar':`OFF hasta el ${DIAS[ing-1]} ${fmtDM(isoDate(sumaDias(lun,ing-1)))}; desde el ${DIAS[ing]} ${fmtDM(isoDate(sumaDias(lun,ing)))} ya cuenta en la malla`;
+      itemsOff.push(`<div style="margin-top:3px">🆕 <b>${escH(p.nombre.split(' ').slice(0,2).join(' '))}</b> — aún no ingresa: ${cuando}.${raro?' <span style="color:var(--rojo);font-weight:700">⚠ Tiene OFF después de empezar: revísalo.</span>':''}</div>`);
+    });
+    if(items.length||itemsOff.length){
+      rEl.innerHTML=`<div style="font-size:11px;line-height:1.5;padding:8px 12px;border-radius:8px;background:var(--gris-c);color:var(--azul)">${items.join('')}${itemsOff.join('')}${items.length?'<div style="margin-top:6px;color:var(--gris-m)">La persona que se retira se conserva en la malla (novedades) y desde el día siguiente no puede registrarse en el kiosk. Al terminar con sus novedades, desactívala en Mi equipo.</div>':''}${itemsOff.length?'<div style="margin-top:6px;color:var(--gris-m)">OFF no cuenta como turno, descanso ni falta: la persona no puede registrarse hasta su ingreso.</div>':''}</div>`;
       rEl.style.display='block';
     }else rEl.style.display='none';
   }
@@ -2518,7 +2537,7 @@ window.initVistaMes=()=>{
 
 const leyendaMes=modo=>{
   const chip=(bg,col,t,x='')=>`<span style="background:${bg};color:${col};padding:1px 6px;border-radius:4px;${x}">${t}</span>`;
-  const comunes=[chip('var(--am-c)','var(--am-t)','D descanso'),chip('#efe9ff','#4c3a9e','C compensatorio'),chip('var(--az-c)','var(--az-t)','INC / VAC / PER'),chip('#fff0f0','#8b0000','trabaja su día de descanso (dominical)'),chip('#ffe8f1','#a01d5c','CUM cumpleaños: día libre que cuenta 7 h')].join(' ');
+  const comunes=[chip('var(--am-c)','var(--am-t)','D descanso'),chip('#efe9ff','#4c3a9e','C compensatorio'),chip('var(--az-c)','var(--az-t)','INC / VAC / PER'),chip('#fff0f0','#8b0000','trabaja su día de descanso (dominical)'),chip('#ffe8f1','#a01d5c','CUM cumpleaños: día libre que cuenta 7 h'),chip('#f1f1f5','var(--gris-m)','OFF aún no ingresa')].join(' ');
   const cola=' · Pasa el mouse por una celda para ver el detalle · Borde punteado dorado = malla aún no aprobada · Encabezado dorado = lunes festivo';
   if(modo==='programado')return chip('#eef2ff','var(--azul)','8 = horas del turno programado en la malla (sin almuerzo)')+' '+comunes+cola;
   return [chip('#f0fff8','var(--verde-t)','8.5 = horas trabajadas (entrada a salida, menos almuerzo)'),chip('var(--rojo-c)','var(--rojo)','F turno sin registro · ? revisar'),
@@ -2675,6 +2694,7 @@ window.cargarVistaMes=async()=>{
           const v=c.v;
           if(v==='DESCANSO'){txt='D';bg='var(--am-c)';col='var(--am-t)';tip='Descanso';}
           else if(v==='COMPENSATORIO'){txt='C';bg='#efe9ff';col='#4c3a9e';tip='Descanso compensatorio';}
+          else if(v==='OFF'){txt='OFF';bg='#f1f1f5';col='var(--gris-m)';tip='Aún no ingresa';}
           else if(v==='CUMPLEANOS'){txt='CUM';bg='#ffe8f1';col='#a01d5c';tip='Cumpleaños: día libre que cuenta como '+HORAS_CUMPLEANOS+' h';}
           else if(esRetiro(v)){txt=RETIRO[v].corto;bg='var(--gris-c)';col='var(--azul)';tip=RETIRO[v].txt+' (la persona ya no está activa)';}
           else{txt=v.substring(0,3);bg='var(--az-c)';col='var(--az-t)';tip=v;}
@@ -3208,7 +3228,7 @@ window.rechazarExtra=async(id,btn)=>{
 
 // ── REGISTROS DEL MES (cuadrícula con atajo al registro manual) ──
 const hmCorto=min=>{const h=Math.floor(min/60)%24,m=min%60;return (h%12||12)+':'+pad2(m)+(h<12?'a':'p');};
-const AUS_CORTO={INCAPACIDAD:'INC',VACACIONES:'VAC',PERMISO:'PER',RENUNCIA:'REN',TERMINACION:'FIN',CUMPLEANOS:'CUM'};
+const AUS_CORTO={INCAPACIDAD:'INC',VACACIONES:'VAC',PERMISO:'PER',RENUNCIA:'REN',TERMINACION:'FIN',CUMPLEANOS:'CUM',OFF:'OFF'};
 function construirGridRegistros({anio,mes,hoyISO,personal,celdas,turnos,regsDia,pendientes,soloFaltantes}){
   const diasMes=new Date(anio,mes,0).getDate();
   const ord=ORDEN_CARGO;
@@ -4123,6 +4143,7 @@ window.abrirModal=async(id,card)=>{
   turnos['PERMISO']={nombre:'PERMISO',horas:0};
   turnos['COMPENSATORIO']={nombre:'COMPENSATORIO',horas:0};
   turnos['CUMPLEANOS']={nombre:'CUMPLEAÑOS',horas:0};
+  turnos['OFF']={nombre:'OFF',horas:0};
   turnos['RENUNCIA']={nombre:'RENUNCIA',horas:0};
   turnos['TERMINACION']={nombre:'FIN CONTRATO',horas:0};
   window._modalTurnos=turnos;
@@ -4376,6 +4397,7 @@ window.generarReporte=async()=>{
         const jsDay=colToJsDay(parseInt(col));
         const esDiaDesc=diaDescanso!==null&&jsDay===diaDescanso;
 
+        if(turnoId==='OFF')return;   // aún no ingresa: no es falta ni ausencia
         if(turnoId==='CUMPLEANOS'){res.hTrab+=HORAS_CUMPLEANOS;res.cumples=(res.cumples||0)+1;return;}   // día libre pago: suma 7 h, no es falta
         if(esRetiro(turnoId)){if(!res.retiro||fechaStr<res.retiro.desde)res.retiro={tipo:turnoId,desde:fechaStr};return;}   // retiro: novedad, no es falta ni ausencia
         if(['INCAPACIDAD','VACACIONES','PERMISO'].includes(turnoId)){res.diasAus++;return;}
