@@ -208,6 +208,13 @@ body{font-family:var(--font);background:var(--bg);min-height:100vh;color:#1a1a2e
 .badge-ok-s{font-size:10px;padding:1px 6px;border-radius:8px;background:var(--verde-c);color:var(--verde-t);font-weight:700}
 .badge-sin{font-size:10px;padding:1px 6px;border-radius:8px;background:var(--gris-c);color:var(--gris-m)}
 /* DOTACIÓN POR HORA */
+.dot-table td.dot-click{cursor:pointer}
+.dot-table td.dot-click:hover{background:#eef4ff}
+.dot-table td.dot-sel{outline:2px solid var(--azul);outline-offset:-2px}
+.dot-panel{margin-top:8px;border:1px solid var(--azul);border-radius:8px;padding:8px 10px;background:#f5f9ff;font-size:12px}
+.dot-panel-t{display:flex;justify-content:space-between;align-items:center;font-weight:700;color:var(--azul);margin-bottom:4px}
+.dot-panel-t button{border:0;background:none;cursor:pointer;font-size:14px;color:var(--gris-m)}
+.dot-panel-r{padding:2px 0;border-top:1px solid #e3ebf7}
 .dot-table{width:100%;border-collapse:collapse;min-width:500px;font-size:11px}
 .dot-table th{background:var(--azul);color:#fff;padding:6px 8px;font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;text-align:center}
 .dot-table th:first-child{text-align:left;min-width:70px}
@@ -1106,7 +1113,7 @@ const db=getFirestore(fbApp);
 const JORNADA_MAX={TC:42,MT:21,GERENTE:999,SUBGERENTE:999};
 
 // Versión del aplicativo: se muestra en el encabezado y en la pantalla de ingreso para confirmar que se cargó la última
-const APP_VERSION='2026-12-01 22:25';
+const APP_VERSION='2026-12-03 15:40';
 ['app-version','login-version'].forEach(id=>{const e=document.getElementById(id);if(e)e.textContent='v '+APP_VERSION;});
 
 // ── CARGOS ──
@@ -2960,7 +2967,7 @@ function renderDotacion(filtro){
   const porDiaHora={}; // {dia: {hora: {total,ger,tc,mt,nombres}}}
   for(let d=0;d<7;d++){
     porDiaHora[d]={};
-    for(let h=6;h<=23;h++) porDiaHora[d][h]={total:0,ger:0,tc:0,mt:0,nombres:[]};
+    for(let h=6;h<=23;h++) porDiaHora[d][h]={total:0,ger:0,tc:0,mt:0,nombres:[],gente:[]};
   }
 
   rosterMalla.forEach(p=>{
@@ -2992,6 +2999,7 @@ function renderDotacion(filtro){
           else porDiaHora[col][h].tc++;
           if(!porDiaHora[col][h].nombres.includes(nombreCorto))
             porDiaHora[col][h].nombres.push(nombreCorto);
+          porDiaHora[col][h].gente.push(nombreCorto+' ('+(p.cargo||'')+') · '+(turno.nombre||val));
         }
       }
     }
@@ -3013,7 +3021,7 @@ function renderDotacion(filtro){
       rowTotal+=n;
       const cls=n===0?'db-cero':n>=3?'db-alto':n>=2?'db-medio':'db-bajo';
       const detalle=filtro==='todos'?`${dato.ger>0?`<span style="font-size:9px;color:var(--az-t)">G:${dato.ger}</span>`:''}${dato.tc>0?`<span style="font-size:9px;color:var(--verde-t)"> TC:${dato.tc}</span>`:''}${dato.mt>0?`<span style="font-size:9px;color:var(--am-t)"> MT:${dato.mt}</span>`:''}`:'' ;
-      celdas+=`<td><div class="dot-bubble ${cls}">${n}</div>${detalle}</td>`;
+      celdas+=`<td class="${n?'dot-click':''}" ${n?`data-dia="${d}" data-hora="${h}" data-gente="${escH(dato.gente.join('|'))}" onclick="verQuienDot(this)" title="Toca para ver quién está"`:''}><div class="dot-bubble ${cls}">${n}</div>${detalle}</td>`;
     }
     tbody+=`<tr><td>${pad}</td>${celdas}<td style="font-weight:700;color:var(--azul)">${rowTotal}</td></tr>`;
   }
@@ -3021,6 +3029,18 @@ function renderDotacion(filtro){
   tabla.innerHTML=thead+tbody;
 }
 
+window.verQuienDot=td=>{
+  const tabla=td.closest('table');if(!tabla)return;
+  const wrap=tabla.parentElement;
+  tabla.querySelectorAll('td.dot-sel').forEach(x=>x.classList.remove('dot-sel'));
+  td.classList.add('dot-sel');
+  let panel=wrap.querySelector('.dot-panel');
+  if(!panel){panel=document.createElement('div');panel.className='dot-panel';wrap.appendChild(panel);}
+  const h=+td.dataset.hora,dia=DIAS[+td.dataset.dia]||'';
+  const hl=h<12?h+'am':h===12?'12pm':(h-12)+'pm';
+  const gente=(td.dataset.gente||'').split('|').filter(Boolean);
+  panel.innerHTML='<div class="dot-panel-t"><span>'+escH(dia)+' · '+hl+' — '+gente.length+' persona(s)</span><button type="button" onclick="this.closest(\'.dot-panel\').remove()">✕</button></div>'+gente.map(g=>'<div class="dot-panel-r">'+escH(g)+'</div>').join('');
+};
 window.filtrarDotacion=(filtro,btn)=>{
   dotacionFiltro=filtro;
   document.querySelectorAll('.dot-filt-btn').forEach(b=>b.classList.remove('active'));
@@ -3146,7 +3166,7 @@ window.cargarHistorialMallas=async()=>{
 
 function generarTablaDotModal(data,personal,turnos,filtro){
   const porDiaHora={};
-  for(let d=0;d<7;d++){porDiaHora[d]={};for(let h=6;h<=23;h++)porDiaHora[d][h]={total:0,ger:0,tc:0,mt:0};}
+  for(let d=0;d<7;d++){porDiaHora[d]={};for(let h=6;h<=23;h++)porDiaHora[d][h]={total:0,ger:0,tc:0,mt:0,gente:[]};}
   Object.entries(data).forEach(([empId,dias])=>{
     const p=personal[empId];if(!p)return;
     const esGer=p.cargo==='GERENTE'||p.cargo==='SUBGERENTE';
@@ -3168,6 +3188,7 @@ function generarTablaDotModal(data,personal,turnos,filtro){
           if(esGer)porDiaHora[col][h].ger++;
           else if(tipoEf==='MT')porDiaHora[col][h].mt++;
           else porDiaHora[col][h].tc++;
+          porDiaHora[col][h].gente.push(p.nombre.split(' ').slice(0,2).join(' ')+' ('+(p.cargo||'')+') · '+(t.nombre||val));
         }
       }
     }
@@ -3184,7 +3205,7 @@ function generarTablaDotModal(data,personal,turnos,filtro){
       const dato=porDiaHora[d][h];const n=dato.total;rowTot+=n;
       const cls=n===0?'db-cero':n>=3?'db-alto':n>=2?'db-medio':'db-bajo';
       const det=filtro==='todos'?`<div style="font-size:9px;color:var(--gris-m)">${dato.ger>0?`G:${dato.ger} `:''}${dato.tc>0?`TC:${dato.tc} `:''}${dato.mt>0?`MT:${dato.mt}`:''}</div>`:'';
-      celdas+=`<td><div class="dot-bubble ${cls}">${n}</div>${det}</td>`;
+      celdas+=`<td class="${n?'dot-click':''}" ${n?`data-dia="${d}" data-hora="${h}" data-gente="${escH(dato.gente.join('|'))}" onclick="verQuienDot(this)" title="Toca para ver quién está"`:''}><div class="dot-bubble ${cls}">${n}</div>${det}</td>`;
     }
     html+=`<tr><td>${pad}</td>${celdas}<td style="font-weight:700;color:var(--azul)">${rowTot}</td></tr>`;
   }
