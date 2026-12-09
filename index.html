@@ -1113,7 +1113,7 @@ const db=getFirestore(fbApp);
 const JORNADA_MAX={TC:42,MT:21,GERENTE:999,SUBGERENTE:999};
 
 // Versión del aplicativo: se muestra en el encabezado y en la pantalla de ingreso para confirmar que se cargó la última
-const APP_VERSION='2026-12-03 15:40';
+const APP_VERSION='2026-12-09 12:40';
 ['app-version','login-version'].forEach(id=>{const e=document.getElementById(id);if(e)e.textContent='v '+APP_VERSION;});
 
 // ── CARGOS ──
@@ -3131,6 +3131,10 @@ window.cargarHistorialMallas=async()=>{
       tablaHtml+=`<tr><td style="padding-left:8px;font-size:11px;font-weight:500">${p.nombre.split(' ').slice(0,2).join(' ')}</td><td style="font-size:10px;color:var(--gris-m);text-align:center">${p.cargo}</td>${celdas}<td style="text-align:center;font-weight:700;font-size:11px;color:${ot>0?'var(--rojo)':'var(--verde-t)'}">${hTot}h${ot>0?` <span style="font-size:9px">+${ot}h</span>`:''}${compTxt}</td></tr>`;
     });
     tablaHtml+='</tbody></table>';
+    if(curRole==='directora'){
+      window._histMallas=window._histMallas||{};window._histMallas[m.id]=m;
+      tablaHtml+=`<div style="margin-top:10px;text-align:right"><button class="btn-deact" style="color:var(--rojo);border-color:var(--rojo);padding:5px 12px;font-size:11px" onclick="eliminarMallaHistorial('${m.id}')">🗑 Eliminar esta malla</button></div>`;
+    }
     if(m.motivoRechazo) tablaHtml+=`<div style="margin-top:8px;font-size:11px;padding:7px 10px;border-radius:7px;background:var(--rojo-c);color:var(--rojo)">Motivo de rechazo: ${m.motivoRechazo}</div>`;
 
     // Dotación — solo para directora, no para consulta
@@ -3873,7 +3877,9 @@ async function cargarMallasGuardadas(){
         </div>
         <div style="display:flex;gap:4px;flex-shrink:0">
           <button class="btn-s" style="padding:4px 10px;font-size:11px" onclick="editarMalla('${m.id}','${m.semana}')">✏ Editar</button>
-          <button class="btn-deact" style="color:var(--rojo);border-color:var(--rojo);padding:4px 10px;font-size:11px" onclick="eliminarMallaGuardada('${m.id}')">🗑 Eliminar</button>
+          ${m.estado==='aprobada'&&curRole!=='directora'
+            ?`<span title="Una malla aprobada solo la elimina la Directora" style="font-size:10px;color:var(--gris-m);align-self:center;max-width:90px;line-height:1.2">Solo la Directora puede eliminarla</span>`
+            :`<button class="btn-deact" style="color:var(--rojo);border-color:var(--rojo);padding:4px 10px;font-size:11px" onclick="eliminarMallaGuardada('${m.id}')">🗑 Eliminar</button>`}
         </div>
       </div>`;
     list.appendChild(row);
@@ -3882,6 +3888,7 @@ async function cargarMallasGuardadas(){
 
 window.eliminarMallaGuardada=async(mallaId)=>{
   const m=MALLAS_GUARDADAS.get(mallaId)||{},semana=m.semana||'';
+  if(m.estado==='aprobada'&&curRole!=='directora'){alert('Una malla aprobada solo la puede eliminar la Directora.');return;}
   const terminada=semana&&isoDate(sumaDias(lunesDe(semana),6))<isoDate(new Date());
   let seguir;
   if(m.estado==='aprobada'){
@@ -3903,6 +3910,27 @@ window.eliminarMallaGuardada=async(mallaId)=>{
     }
     await cargarMallasGuardadas();
     if(typeof verificarMallaExistente==='function')verificarMallaExistente();
+  }catch(e){console.error('[eliminar malla]',e);alert('No se pudo eliminar la malla.\n\nMotivo: '+detalleError(e));}
+};
+
+window.eliminarMallaHistorial=async(mallaId)=>{
+  const m=(window._histMallas||{})[mallaId];
+  if(!m){alert('No se encontró la malla. Actualiza el historial e intenta de nuevo.');return;}
+  if(curRole!=='directora'){alert('Solo la Directora puede eliminar mallas desde el historial.');return;}
+  const lbl=`${m.tienda} · semana del ${m.semana} (${m.estado})`;
+  if(!confirm(`⚠ Vas a ELIMINAR la malla:\n${lbl}\n\nSe descargará antes un archivo de respaldo.\n• Los registros de entrada y salida ya guardados NO se borran.\n• El kiosk dejará sin turnos a esa tienda esa semana y se pierde la programación para la nómina.\n\n¿Continuar?`))return;
+  if(!confirm('Confirma de nuevo: eliminar la malla no se puede deshacer.'))return;
+  try{
+    const copia={id:mallaId,...m};
+    const blob=new Blob([JSON.stringify(copia,null,2)],{type:'application/json'});
+    const a=document.createElement('a');a.href=URL.createObjectURL(blob);
+    a.download=`respaldo_malla_${String(m.tienda).replace(/[^A-Za-z0-9]+/g,'_')}_${m.semana}.json`;
+    document.body.appendChild(a);a.click();a.remove();
+    const {deleteDoc:delDoc}=await import("https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js");
+    await delDoc(doc(db,'mallas',mallaId));
+    delete window._histMallas[mallaId];
+    await cargarHistorialMallas();
+    alert('Malla eliminada. El respaldo quedó descargado en tu equipo.');
   }catch(e){console.error('[eliminar malla]',e);alert('No se pudo eliminar la malla.\n\nMotivo: '+detalleError(e));}
 };
 
