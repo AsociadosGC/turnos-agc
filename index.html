@@ -910,7 +910,7 @@ body{font-family:var(--font);background:var(--bg);min-height:100vh;color:#1a1a2e
         </div>
         <div style="font-size:10px;color:var(--gris-m);margin-bottom:8px;line-height:1.6">
           <strong>Diurno:</strong> 6am–7pm · <strong>Nocturno:</strong> 7pm–6am · <strong>Jornada máxima:</strong> TC 42h · MT 21h · Gerentes D&amp;C
-          <br><strong>HRN</strong> Rec. nocturno · <strong>HRD</strong> Rec. dominical · <strong>HED</strong> Extra diurna · <strong>HEN</strong> Extra nocturna · <strong>HEDD</strong> Extra diurna dominical · <strong>HEND</strong> Extra nocturna dominical
+          <br><strong>HRN</strong> Rec. nocturno · <strong>HRD</strong> Rec. dominical diurno · <strong>HRDN</strong> Rec. dominical nocturno · <strong>HED</strong> Extra diurna · <strong>HEN</strong> Extra nocturna · <strong>HEDD</strong> Extra diurna dominical · <strong>HEND</strong> Extra nocturna dominical
         </div>
         <div style="overflow-x:auto">
           <table class="rep-table" id="rep-tabla">
@@ -921,7 +921,8 @@ body{font-family:var(--font);background:var(--bg);min-height:100vh;color:#1a1a2e
               <th class="tc" style="min-width:50px">Tipo</th>
               <th class="tc" style="min-width:60px">Hrs trab.</th>
               <th class="tc" style="min-width:50px">HRN</th>
-              <th class="tc" style="min-width:50px">HRD</th>
+              <th class="tc" style="min-width:50px" title="Horas diurnas trabajadas en el día de descanso asignado (recargo dominical)">HRD</th>
+              <th class="tc" style="min-width:55px" title="Horas nocturnas (7pm–6am) trabajadas en el día de descanso asignado (recargo dominical + nocturno)">HRDN</th>
               <th class="tc" style="min-width:50px">HED</th>
               <th class="tc" style="min-width:50px">HEN</th>
               <th class="tc" style="min-width:55px">HEDD</th>
@@ -932,7 +933,7 @@ body{font-family:var(--font);background:var(--bg);min-height:100vh;color:#1a1a2e
               <th class="tc" style="min-width:50px">Faltas</th>
               <th class="tc" style="min-width:60px">% Asist.</th>
             </tr></thead>
-            <tbody id="rep-body"><tr><td colspan="16" style="text-align:center;padding:1.5rem;color:var(--gris-m);font-size:12px">Selecciona el periodo y genera el reporte.</td></tr></tbody>
+            <tbody id="rep-body"><tr><td colspan="17" style="text-align:center;padding:1.5rem;color:var(--gris-m);font-size:12px">Selecciona el periodo y genera el reporte.</td></tr></tbody>
           </table>
         </div>
       </div>
@@ -1113,7 +1114,7 @@ const db=getFirestore(fbApp);
 const JORNADA_MAX={TC:42,MT:21,GERENTE:999,SUBGERENTE:999};
 
 // Versión del aplicativo: se muestra en el encabezado y en la pantalla de ingreso para confirmar que se cargó la última
-const APP_VERSION='2026-12-09 12:40';
+const APP_VERSION='2026-12-17 12:10';
 ['app-version','login-version'].forEach(id=>{const e=document.getElementById(id);if(e)e.textContent='v '+APP_VERSION;});
 
 // ── CARGOS ──
@@ -1195,7 +1196,9 @@ const show=id=>{document.querySelectorAll('.view').forEach(v=>v.classList.remove
 const showOk=(id,msg,ms=3500)=>{const el=document.getElementById(id);el.textContent=msg;el.style.display='block';setTimeout(()=>el.style.display='none',ms);};
 
 // Obtener día de descanso asignado para una persona
-function getDiaDescanso(tienda,cargo){
+// Si la persona tiene un día propio (campo diaDescanso en su ficha, lo define la Directora) manda sobre el de la tienda y cargo
+function getDiaDescanso(tienda,cargo,persona){
+  if(persona&&Number.isInteger(persona.diaDescanso)&&persona.diaDescanso>=0&&persona.diaDescanso<=6)return persona.diaDescanso;
   const map=DESCANSOS[tienda]||{};
   const c=cargo==='GERENTE'?'GERENTE':cargo==='SUBGERENTE'?'SUBGERENTE':'ASESOR';
   return map[c]??null; // día JS: 0=Dom,1=Lun,...
@@ -1361,7 +1364,7 @@ function renderEquipoList(){
   list.innerHTML='';
   personalCache.forEach(p=>{
     const ini=p.nombre.split(' ').map(w=>w[0]).join('').substring(0,2).toUpperCase();
-    const diasc=getDiaDescanso(curTienda,p.cargo);
+    const diasc=getDiaDescanso(curTienda,p.cargo,p);
     const diasNombres=['Dom','Lun','Mar','Mié','Jue','Vie','Sáb'];
     const descLabel=diasc!==null?` · Desc: ${diasNombres[diasc]}`:'';
     const esOtrosi=p.otrosiActivo&&p.otrosiHasta&&new Date(p.otrosiHasta)>=new Date();
@@ -1810,7 +1813,7 @@ window.generarMalla=async(mallaIdEditar=null)=>{
   domEl.style.display='block';
 
   rosterMalla.forEach(p=>{
-    const diaDescanso=getDiaDescanso(curTienda,p.cargo);
+    const diaDescanso=getDiaDescanso(curTienda,p.cargo,p);
     const tr=document.createElement('tr');tr.dataset.cargo=p.cargo;
     const nombreCorto=p.nombre.split(' ').slice(0,2).join(' ');
     const esOtrosi=p.otrosiActivo&&p.otrosiHasta&&new Date(p.otrosiHasta)>=new Date(semana);
@@ -1894,7 +1897,7 @@ window.calcTotalMalla=()=>{
     const sels=document.querySelectorAll(`.malla-sel[data-ced="${p.id}"]`);
     let hTrab=0,dominicales=0;
     const tipoEfectivo=sels[0]?.dataset.tipo||p.tipo;
-    const diaDescanso=getDiaDescanso(curTienda,p.cargo);
+    const diaDescanso=getDiaDescanso(curTienda,p.cargo,p);
     sels.forEach((sel,col)=>{
       const val=sel.value;
       const jsDay=colToJsDay(col);
@@ -2808,7 +2811,7 @@ window.cargarVistaMes=async()=>{
         body+=`<tr><td colspan="${nDias+(modo==='trabajado'?3:2)}" style="background:var(--azul);color:#fff;font-size:11px;font-weight:700;padding:5px 8px;position:sticky;left:0">${p.tienda}</td></tr>`;
         ultimaTienda=p.tienda;
       }
-      const diaDesc=getDiaDescanso(p.tienda,p.cargo);
+      const diaDesc=getDiaDescanso(p.tienda,p.cargo,p);
       let total=0,faltas=0;let tds='';const fila=[p.tienda,p.cedula||p.id,p.nombre,p.cargo];
       let otSinAval=0,otPend=0;const otDias=[];
       for(let d=d0;d<=d1;d++){
@@ -3116,7 +3119,7 @@ window.cargarHistorialMallas=async()=>{
       const celdas=DIAS.map((_,col)=>{
         const val=dias[col]||'DESCANSO';
         const t=turnos[val];
-        const diaDescanso=getDiaDescanso(m.tienda,p.cargo);
+        const diaDescanso=getDiaDescanso(m.tienda,p.cargo,p);
         const jsDay=colToJsDay(col);
         const esDom=diaDescanso!==null&&jsDay===diaDescanso&&!NO_TRABAJO.includes(val);
         if(t&&!NO_TRABAJO.includes(val))hTot+=t.horas;else if(val==='CUMPLEANOS')hTot+=HORAS_CUMPLEANOS;
@@ -3125,7 +3128,7 @@ window.cargarHistorialMallas=async()=>{
         const label=val==='DESCANSO'?'DESC':AUSENCIA_VISUAL.includes(val)?cortoCelda(val):t?.nombre?.substring(0,8)||val.substring(0,6);
         return `<td style="text-align:center;background:${bg};color:${color};font-size:9px;font-weight:500;padding:3px 1px">${label}</td>`;
       }).join('');
-      const rbH=otConBloque(hTot,maxH,getDiaDescanso(m.tienda,p.cargo),empId,compH);
+      const rbH=otConBloque(hTot,maxH,getDiaDescanso(m.tienda,p.cargo,p),empId,compH);
       const ot=!esGer?rbH.ot:0;
       const compTxt=(!esGer&&rbH.bloque&&ot===0&&hTot>maxH)?` <span style="font-size:9px;color:var(--verde-t)" title="Bloque ${rbH.total}h de ${rbH.tope}h">${rbH.pendiente?'COMP*':'COMP'}</span>`:'';
       tablaHtml+=`<tr><td style="padding-left:8px;font-size:11px;font-weight:500">${p.nombre.split(' ').slice(0,2).join(' ')}</td><td style="font-size:10px;color:var(--gris-m);text-align:center">${p.cargo}</td>${celdas}<td style="text-align:center;font-weight:700;font-size:11px;color:${ot>0?'var(--rojo)':'var(--verde-t)'}">${hTot}h${ot>0?` <span style="font-size:9px">+${ot}h</span>`:''}${compTxt}</td></tr>`;
@@ -3574,9 +3577,28 @@ window.cargarPersonalDir=async()=>{
       const estado=p.activo===false?'<span class="pill p-pend">Inactivo</span>':p.bloqueado?'<span class="pill p-rej">🔒 Bloqueado</span>':'<span class="pill p-ok">Activo</span>';
       const foto=p.fotoRef?'<span style="color:var(--verde-t)">✓ foto</span>':'<span style="color:var(--rojo)">sin foto</span>';
       return `<div class="person-row"><div class="p-info"><div class="p-name">${escH(p.nombre)}</div>
-        <div class="p-sub">${escH(p.tienda)} · ${escH(etiquetaCargo(p.cargo))} · ${escH(p.tipo||'')} · CC ${escH(p.cedula||p.id)} · ${foto}${p.fechaRetiro&&RETIRO[p.tipoRetiro]?` · <b style="color:var(--rojo)">${RETIRO[p.tipoRetiro].txt}, último día ${escH(fmtDM(p.fechaRetiro))}</b>`:''}</div></div>${estado}</div>`;
+        <div class="p-sub">${escH(p.tienda)} · ${escH(etiquetaCargo(p.cargo))} · ${escH(p.tipo||'')} · CC ${escH(p.cedula||p.id)} · ${foto}${p.fechaRetiro&&RETIRO[p.tipoRetiro]?` · <b style="color:var(--rojo)">${RETIRO[p.tipoRetiro].txt}, último día ${escH(fmtDM(p.fechaRetiro))}</b>`:''}</div>
+        <div style="margin-top:4px;font-size:10px;color:var(--gris-m);display:flex;align-items:center;gap:6px;flex-wrap:wrap">Día de descanso (dominical):
+          <select style="font-size:11px;padding:2px 4px;border:1px solid var(--gris-c);border-radius:6px" onchange="guardarDescansoPersona('${escH(p.id)}',this.value,this)">${opcionesDescanso(p)}</select></div></div>${estado}</div>`;
     }).join('');
   }catch(e){console.error(e);list.innerHTML='<div class="alert-err">No se pudo cargar la lista: '+escH(detalleError(e))+'</div>';}
+};
+
+const NOM_DIAS_DESC=['Domingo','Lunes','Martes','Miércoles','Jueves','Viernes','Sábado'];
+function opcionesDescanso(p){
+  const def=getDiaDescanso(p.tienda,p.cargo);   // el de la tienda y cargo, sin el propio
+  const propio=Number.isInteger(p.diaDescanso)?p.diaDescanso:'';
+  let h=`<option value=""${propio===''?' selected':''}>Según tienda y cargo${def!==null?' ('+NOM_DIAS_DESC[def]+')':''}</option>`;
+  [1,2,3,4,5,6,0].forEach(d=>{h+=`<option value="${d}"${propio===d?' selected':''}>${NOM_DIAS_DESC[d]}</option>`;});
+  return h;
+}
+window.guardarDescansoPersona=async(id,val,sel)=>{
+  if(curRole!=='directora'){alert('Solo la Directora puede cambiar el día de descanso.');return;}
+  const nuevo=val===''?null:parseInt(val);
+  try{
+    await updateDoc(doc(db,'personal',id),{diaDescanso:nuevo});
+    sel.style.background='#e6f7ee';setTimeout(()=>{sel.style.background='';},1500);
+  }catch(e){console.error('[día de descanso]',e);alert('No se pudo guardar el día de descanso.\n\nMotivo: '+detalleError(e));}
 };
 
 window.crearPersonaDir=async()=>{
@@ -4456,7 +4478,7 @@ window.abrirModal=async(id,card)=>{
   Object.entries(data).forEach(([empId,dias])=>{
     const p=personal[empId];
     if(!p)return;
-    const diaDescanso=getDiaDescanso(tienda,p.cargo);
+    const diaDescanso=getDiaDescanso(tienda,p.cargo,p);
     const esGer=p.cargo==='GERENTE'||p.cargo==='SUBGERENTE';
     const maxH=esGer?999:p.tipo==='MT'?21:42;
     let hTot=0,dom=0;
@@ -4613,7 +4635,7 @@ window.generarReporte=async()=>{
   window._repRango={ini:fechaIni,fin:fechaFin};
   const tiendaFiltro=document.getElementById('rep-tienda').value;
   const tbody=document.getElementById('rep-body');
-  tbody.innerHTML='<tr><td colspan="16" style="text-align:center;padding:1rem;color:var(--gris-m)">Calculando...</td></tr>';
+  tbody.innerHTML='<tr><td colspan="17" style="text-align:center;padding:1rem;color:var(--gris-m)">Calculando...</td></tr>';
 
   // Cargar datos base
   const snapP=await getDocs(collection(db,'personal'));
@@ -4695,12 +4717,12 @@ window.generarReporte=async()=>{
     Object.entries(m.data||{}).forEach(([empId,dias])=>{
       const p=personal[empId];if(!p)return;
       const esGer=p.cargo==='GERENTE'||p.cargo==='SUBGERENTE';
-      const diaDescanso=getDiaDescanso(m.tienda,p.cargo);
+      const diaDescanso=getDiaDescanso(m.tienda,p.cargo,p);
       const k=empId;
       if(!resultado[k])resultado[k]={
         cedula:p.cedula||empId,nombre:p.nombre,tienda:m.tienda,
         cargo:p.cargo,tipo:p.tipo,retiro:null,extrasAplicadas:false,
-        hTrab:0,HRN:0,HRD:0,HED:0,HEN:0,HEDD:0,HEND:0,
+        hTrab:0,HRN:0,HRD:0,HRDN:0,HED:0,HEN:0,HEDD:0,HEND:0,
         diasAus:0,tiposAus:[],faltas:0,diasTrab:0
       };
       const res=resultado[k];
@@ -4742,7 +4764,8 @@ window.generarReporte=async()=>{
         // HRN — recargo nocturno en jornada normal (no día descanso)
         if(!esDiaDesc&&!esGer)res.HRN+=hNocNormal/60;
         // HRD — recargo dominical normal (día descanso, sin extras)
-        if(esDiaDesc&&!esGer)res.HRD+=hTotDia;
+        // HRD / HRDN — en el día de descanso asignado: horas diurnas (dominical) y horas nocturnas (dominical nocturno)
+        if(esDiaDesc&&!esGer){res.HRD+=hDiuNormal/60;res.HRDN+=hNocNormal/60;}
       });
 
       // Extras aprobadas para esta persona en este mes
@@ -4792,7 +4815,7 @@ window.pintarReporte=()=>{
     const diagMsg=sinMallas
       ?'No hay mallas aprobadas para este rango de fechas. Verifica que la malla de la semana esté aprobada.'
       :'Sin registros procesados. Verifica en la consola del navegador (F12) para más detalle.';
-    tbody.innerHTML=`<tr><td colspan="16" style="text-align:center;padding:1.5rem;color:var(--gris-m);font-size:12px">${diagMsg}</td></tr>`;
+    tbody.innerHTML=`<tr><td colspan="17" style="text-align:center;padding:1.5rem;color:var(--gris-m);font-size:12px">${diagMsg}</td></tr>`;
     return;
   }
   const fh=v=>fmtHoras(v,modo);
@@ -4808,6 +4831,7 @@ window.pintarReporte=()=>{
       <td class="tc" style="font-weight:700;color:var(--verde-t)">${fh(r.hTrab)}</td>
       <td class="tc" style="color:var(--am-t)">${esGer?'—':fh(r.HRN)}</td>
       <td class="tc num-dom">${esGer?'—':fh(r.HRD)}</td>
+      <td class="tc num-dom">${esGer?'—':fh(r.HRDN)}</td>
       <td class="tc num-ot">${esGer?'D&C':fh(r.HED)}</td>
       <td class="tc num-ot">${esGer?'D&C':fh(r.HEN)}</td>
       <td class="tc num-ot">${esGer?'D&C':fh(r.HEDD)}</td>
@@ -4827,7 +4851,7 @@ window.exportarCSV=async(modo='compacto')=>{
   const nombre=`nomina_AGC_${rango.ini}_${rango.fin}_${modoRed==='exacto'?'sin_redondeo':'redondeo_'+modoRed}`;
   if(modo==='compacto'){
     // Una fila por persona con totales del rango
-    const rows=[['Cédula','Nombre','Tienda','Tipo contrato','Hrs trabajadas','HRN','HRD','HED','HEN','HEDD','HEND','Días ausencia','Tipo ausencia','Retiro','Faltas','% Asistencia']];
+    const rows=[['Cédula','Nombre','Tienda','Tipo contrato','Hrs trabajadas','HRN','HRD','HRDN','HED','HEN','HEDD','HEND','Días ausencia','Tipo ausencia','Retiro','Faltas','% Asistencia']];
     document.querySelectorAll('#rep-body tr').forEach(tr=>{
       const cells=Array.from(tr.querySelectorAll('td')).map(td=>td.textContent.trim());
       if(cells.length>3)rows.push(cells);
