@@ -814,6 +814,7 @@ body{font-family:var(--font);background:var(--bg);min-height:100vh;color:#1a1a2e
           <label style="display:flex;align-items:center;gap:6px;font-size:12px;font-weight:500;padding-bottom:9px;cursor:pointer;white-space:nowrap"><input type="checkbox" id="mes-solo-turno" checked onchange="cargarVistaMes()" style="width:auto"> Solo con turno programado</label>
           <button class="btn-p" style="width:auto;margin-top:0;padding:8px 14px" onclick="cargarVistaMes()">Ver</button>
           <button class="btn-s" id="mes-export" style="padding:8px 14px" onclick="exportarVistaMes()">📥 Exportar</button>
+          <button class="btn-s" id="mes-export-det" style="padding:8px 14px" title="Una fila por persona y día, con el horario programado, la entrada y salida reales y las horas" onclick="exportarVistaMesDetalle()">📥 Exportar con horario</button>
         </div>
         <div id="mes-aviso" style="margin-bottom:8px"></div>
         <div id="mes-resumen" style="font-size:11px;color:var(--gris-m);margin-bottom:8px"></div>
@@ -1114,7 +1115,7 @@ const db=getFirestore(fbApp);
 const JORNADA_MAX={TC:42,MT:21,GERENTE:999,SUBGERENTE:999};
 
 // Versión del aplicativo: se muestra en el encabezado y en la pantalla de ingreso para confirmar que se cargó la última
-const APP_VERSION='2026-12-22 17:20';
+const APP_VERSION='2026-12-22 17:45';
 ['app-version','login-version'].forEach(id=>{const e=document.getElementById(id);if(e)e.textContent='v '+APP_VERSION;});
 
 // ── CARGOS ──
@@ -2673,7 +2674,7 @@ function horasTrabajadasDia(regs,turnoMalla){
 const abrevHora=t=>{const [h,m]=t.split(':').map(Number);return (h%12||12)+(m?':'+pad2(m):'')+(h<12?'a':'p');};
 const abrevTurno=t=>abrevHora(t.entrada)+'-'+abrevHora(t.salida);
 const LETRA_DIA=['D','L','M','M','J','V','S'];
-window._mesExport=null;
+window._mesExport=null;window._mesExportDet=null;
 
 window.initVistaMes=()=>{
   const inp=document.getElementById('mes-sel');
@@ -2839,6 +2840,10 @@ window.cargarVistaMes=async()=>{
     // Cuerpo
     let body='';let ultimaTienda=null;
     const exp=[['Tienda','Cédula','Nombre','Cargo',...Array.from({length:nDias},(_,i)=>String(d0+i)),'Total h',...(modo==='trabajado'?['Faltas']:[])]];
+    // Exportación con horario: una fila por persona y día (turno programado, entrada y salida reales, almuerzo y horas)
+    const expDet=[['Tienda','Cédula','Nombre','Cargo','Fecha','Día','Turno programado','Entrada programada','Salida programada','Horas programadas','Entrada real','Salida real','Almuerzo descontado (h)','Horas trabajadas','Estado']];
+    const hmS=m=>pad2(Math.floor(m/60)%24)+':'+pad2(m%60);
+    const numCo=v=>v===''||v==null?'':String(v).replace('.',',');
     filas.forEach(p=>{
       if(tienda==='all'&&p.tienda!==ultimaTienda){
         body+=`<tr><td colspan="${nDias+(modo==='trabajado'?3:2)}" style="background:var(--azul);color:#fff;font-size:11px;font-weight:700;padding:5px 8px;position:sticky;left:0">${p.tienda}</td></tr>`;
@@ -2918,6 +2923,16 @@ window.cargarVistaMes=async()=>{
           if(fechaISO<hoyISO){txt='F';bg='var(--rojo-c)';col='var(--rojo)';tip=`Sin registro en el kiosk · ${progTxt}`;faltas++;}
           else{txt=String(horasProg);extra='font-style:italic;border:1px dashed #c9c9d6;';tip='Programado, aún por trabajar · '+progTxt;}
         }else if(c){txt='?';tip='Turno no encontrado';}
+        {
+          let est='',hEnt='',hSal='',alm='',hrs='';
+          if(sinTurno)est=c.v;
+          else if(modo==='trabajado'&&res){
+            hEnt=res.entrada!=null?hmS(res.entrada):'';hSal=res.salida!=null?hmS(res.salida):'';alm=res.alm||'';
+            if(res.horas===null)est='Sin registro de salida';else if(res.revisar)est='Revisar registros';else{est='Trabajado';hrs=res.horas;}
+          }else if(tM){est=modo==='trabajado'?(fechaISO<hoyISO?'Falta (sin registro)':'Programado'):'Programado';if(modo==='programado')hrs=horasProg;}
+          else if(c)est='Turno no encontrado';
+          if(est)expDet.push([p.tienda,p.cedula||p.id,p.nombre,p.cargo,fechaISO,['Dom','Lun','Mar','Mié','Jue','Vie','Sáb'][f.getDay()],tM?tM.nombre:'',tM?tM.entrada:'',tM?tM.salida:'',tM?numCo(tM.horas):'',hEnt,hSal,numCo(alm),numCo(hrs),est]);
+        }
         if(c&&c.estado!=='aprobada')tip+=` · malla ${c.estado}`;
         const borde=c&&c.estado!=='aprobada'?'border:1px dashed #b9a24a;':'';
         tds+=`<td title="${tip.replace(/"/g,'&quot;')}" style="text-align:center;font-size:9px;font-weight:500;padding:3px 1px;background:${bg};color:${col};${borde}white-space:nowrap;position:relative;${extra}">${txt}${marca}</td>`;
@@ -2928,6 +2943,7 @@ window.cargarVistaMes=async()=>{
       body+=`<tr><td style="position:sticky;left:0;z-index:2;background:#fff;font-size:11px;font-weight:500;padding-left:8px;white-space:nowrap">${p.nombre.split(' ').slice(0,2).join(' ')}<br><span style="font-size:9px;color:var(--gris-m)">${p.cargo}·${p.tipo||''}</span>${otSinAval>0?`<span style="display:inline-block;margin-left:5px;font-size:9px;font-weight:700;color:#fff;background:${otPend>=otSinAval-0.001?'#e0a100':'var(--rojo)'};border-radius:8px;padding:0 6px;cursor:help" title="${escH('Tiempo extra sin aval en este período — '+otDias.join(' · '))}">⏱ ${fmtDur(otSinAval)} sin aval</span>`:''}</td>${tds}<td class="tc" style="font-weight:700;font-size:11px;color:var(--azul)">${total}</td>${modo==='trabajado'?`<td class="tc" style="font-size:11px;font-weight:700;color:${faltas?'var(--rojo)':'var(--gris-m)'}">${faltas||'—'}</td>`:''}</tr>`;
     });
     wrap.innerHTML=`<table class="malla-table" style="table-layout:auto;min-width:${nDias*46+200}px"><thead><tr>${th1}</tr><tr>${th2}</tr></thead><tbody>${body}</tbody></table>`;
+    window._mesExportDet={rows:expDet,nombre:`mensual_${tienda==='all'?'todas':tienda.replace(/\s/g,'_')}_${mesSel}${periodo!=='mes'?'_semana_'+periodo:''}_${modo}_con_horario`};
     window._mesExport={rows:exp,nombre:`mensual_${tienda==='all'?'todas':tienda.replace(/\s/g,'_')}_${mesSel}${periodo!=='mes'?'_semana_'+periodo:''}_${modo}`};
   }catch(e){
     console.error(e);
@@ -2935,6 +2951,10 @@ window.cargarVistaMes=async()=>{
   }
 };
 
+window.exportarVistaMesDetalle=()=>{
+  if(!window._mesExportDet){alert('Primero carga un mes');return;}
+  descargarCSV(window._mesExportDet.rows,window._mesExportDet.nombre);
+};
 window.exportarVistaMes=()=>{
   if(!window._mesExport){alert('Primero carga un mes');return;}
   descargarCSV(window._mesExport.rows,window._mesExport.nombre);
