@@ -1114,7 +1114,7 @@ const db=getFirestore(fbApp);
 const JORNADA_MAX={TC:42,MT:21,GERENTE:999,SUBGERENTE:999};
 
 // Versión del aplicativo: se muestra en el encabezado y en la pantalla de ingreso para confirmar que se cargó la última
-const APP_VERSION='2026-12-17 12:10';
+const APP_VERSION='2026-12-22 16:55';
 ['app-version','login-version'].forEach(id=>{const e=document.getElementById(id);if(e)e.textContent='v '+APP_VERSION;});
 
 // ── CARGOS ──
@@ -3315,8 +3315,8 @@ async function cargarExtrasGerente(){
   if(!extras.length){list.innerHTML='<div style="font-size:12px;color:var(--gris-m)">Sin solicitudes enviadas.</div>';return;}
   list.innerHTML='';
   extras.slice(0,10).forEach(e=>{
-    const pill=e.estado==='aprobada'?'p-ok':e.estado==='rechazada'?'p-rej':'p-pend';
-    const label=e.estado==='aprobada'?'Aprobada':e.estado==='rechazada'?'Rechazada':'Pendiente';
+    const pill=e.estado==='aprobada'?'p-ok':e.estado==='rechazada'||e.estado==='cancelada'?'p-rej':'p-pend';
+    const label=e.estado==='aprobada'?'Aprobada':e.estado==='rechazada'?'Rechazada':e.estado==='cancelada'?'Eliminada':'Pendiente';
     const div=document.createElement('div');div.className='appr-card';
     div.innerHTML=`<div class="appr-head"><div><div class="appr-name">${e.nombre}</div><div class="appr-detail">${e.fecha} · ${fmt12(e.horaIni)} – ${fmt12(e.horaFin)} · ${e.motivo}</div></div><span class="pill ${pill}">${label}</span></div>`;
     list.appendChild(div);
@@ -3331,7 +3331,8 @@ async function cargarExtrasDirectora(){
   const qe=query(collection(db,'horas-extra'),where('estado','==','pendiente'));
   const snapE=await getDocs(qe);
   if(snapE.empty){
-    extDiv.innerHTML='<div style="font-size:12px;color:var(--gris-m)">Sin solicitudes de hora extra.</div>';
+    extDiv.innerHTML='<div style="font-size:12px;color:var(--gris-m)">Sin solicitudes de hora extra pendientes.</div>';
+    await cargarExtrasAprobadasDir(extDiv);
     return;
   }
   let count=0;
@@ -3360,13 +3361,52 @@ async function cargarExtrasDirectora(){
       <div class="appr-btns" style="margin-top:6px">
         <button class="btn-sm-ok" onclick="aprobarExtra('${d.id}','${e.cedula||e.empId}','${e.tienda}',this)">✓ Aprobar</button>
         <button class="btn-sm-no" onclick="rechazarExtra('${d.id}',this)">✗ Rechazar</button>
+        <button class="btn-sm-no" style="background:#fff;color:var(--gris-m);border:1px solid var(--gris-c)" title="La hora extra se pidió pero no se hizo" onclick="cancelarExtra('${d.id}',this)">🗑 No se hizo</button>
       </div>`;
     extDiv.appendChild(card);
   });
+  await cargarExtrasAprobadasDir(extDiv);
   // Actualizar métrica
   const dmAus=document.getElementById('dm-aus');
   if(dmAus)dmAus.textContent=parseInt(dmAus.textContent||'0')+count;
 }
+
+// Horas extra ya aprobadas (últimos 60 días): la Directora puede eliminar las que se pidieron pero no se hicieron
+async function cargarExtrasAprobadasDir(extDiv){
+  try{
+    const desde=isoDate(sumaDias(new Date(),-60));
+    const snap=await getDocs(query(collection(db,'horas-extra'),where('estado','==','aprobada')));
+    const items=[];snap.forEach(d=>{const e=d.data();if(e.fecha&&e.fecha>=desde)items.push({id:d.id,...e});});
+    items.sort((a,b)=>b.fecha.localeCompare(a.fecha)||String(a.nombre).localeCompare(String(b.nombre)));
+    const box=document.createElement('details');box.style.marginTop='10px';
+    box.innerHTML=`<summary style="cursor:pointer;font-size:12px;font-weight:700;color:var(--azul)">Horas extra aprobadas (últimos 60 días) · ${items.length}</summary>`
+      +(items.length?items.map(e=>{
+        let m=parseT(e.horaFin)-parseT(e.horaIni);if(m<0)m+=1440;
+        return `<div class="appr-card" style="margin-top:6px"><div class="appr-head"><div><div class="appr-name">${escH(e.nombre)}</div>
+          <div class="appr-detail">${escH(e.tienda)} · ${escH(e.fecha)} · ${fmt12(e.horaIni)} – ${fmt12(e.horaFin)} · <strong>${(m/60).toFixed(1)}h</strong><br><em>${escH(e.motivo||'')}</em></div></div>
+          <span class="pill p-ok">Aprobada</span></div>
+          <div class="appr-btns" style="margin-top:6px"><button class="btn-sm-no" onclick="cancelarExtra('${e.id}',this)">🗑 Eliminar (no se hizo)</button></div></div>`;
+      }).join(''):'<div style="font-size:12px;color:var(--gris-m);margin-top:6px">Sin horas extra aprobadas en este periodo.</div>');
+    extDiv.appendChild(box);
+  }catch(e){console.error('[extras aprobadas]',e);}
+}
+
+// Elimina una hora extra que se solicitó (o aprobó) pero no se hizo. Queda como «cancelada» (no cuenta en el reporte ni en la malla) para conservar el rastro.
+window.cancelarExtra=async(id,btn)=>{
+  if(curRole!=='directora'){alert('Solo la Directora puede eliminar una hora extra.');return;}
+  try{
+    const snap=await getDoc(doc(db,'horas-extra',id));
+    if(!snap.exists()){alert('Esa solicitud ya no existe. Actualiza el dashboard.');return;}
+    const e=snap.data();
+    const motivo=prompt(`Eliminar la hora extra de ${e.nombre} (${e.fecha}, ${fmt12(e.horaIni)} – ${fmt12(e.horaFin)}).\n\nNo cuenta en el reporte de nómina. Escribe el motivo (obligatorio):`,'No se realizó');
+    if(!motivo||!motivo.trim())return;
+    await updateDoc(doc(db,'horas-extra',id),{estado:'cancelada',estadoAnterior:e.estado,motivoCancelacion:motivo.trim(),canceladaPor:curUser.uid,fechaCancelacion:new Date().toISOString()});
+    await addDoc(collection(db,'notificaciones'),{tienda:e.tienda,tipo:'extra-cancelada',mensaje:`🗑 Hora extra eliminada (${e.nombre}, ${e.fecha}). Motivo: ${motivo.trim()}`,fecha:new Date().toISOString(),leida:false,timestamp:serverTimestamp()});
+    const card=btn.closest('.appr-card');
+    if(card){card.style.opacity='.55';card.querySelector('.pill').className='pill p-rej';card.querySelector('.pill').textContent='Eliminada';
+      const b=btn.closest('.appr-btns');if(b)b.innerHTML=`<span style="font-size:11px;color:var(--gris-m)">🗑 Eliminada — ${escH(motivo.trim())}</span>`;}
+  }catch(err){console.error('[cancelar extra]',err);alert('No se pudo eliminar la hora extra.\n\nMotivo: '+detalleError(err));}
+};
 
 window.aprobarExtra=async(id,cedula,tienda,btn)=>{
   await updateDoc(doc(db,'horas-extra',id),{estado:'aprobada',aprobadoPor:curUser.uid,fechaAprobacion:new Date().toISOString()});
