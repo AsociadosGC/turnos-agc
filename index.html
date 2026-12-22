@@ -1114,7 +1114,7 @@ const db=getFirestore(fbApp);
 const JORNADA_MAX={TC:42,MT:21,GERENTE:999,SUBGERENTE:999};
 
 // Versión del aplicativo: se muestra en el encabezado y en la pantalla de ingreso para confirmar que se cargó la última
-const APP_VERSION='2026-12-22 16:55';
+const APP_VERSION='2026-12-22 17:20';
 ['app-version','login-version'].forEach(id=>{const e=document.getElementById(id);if(e)e.textContent='v '+APP_VERSION;});
 
 // ── CARGOS ──
@@ -1981,12 +1981,43 @@ async function aplicarRetiros(data,semana){
   await loadPersonal();
 }
 
+// Evita duplicar una malla: si ya hay una de esta tienda para la misma semana, pregunta si se reemplaza.
+// Devuelve false si la persona cancela. Si acepta, deja mallaEditandoId apuntando a la malla existente (se sobrescribe).
+async function confirmarMallaDuplicada(semana,accion){
+  const lunISO=isoDate(lunesDe(semana));
+  let existentes=[];
+  try{
+    const snap=await getDocs(query(collection(db,'mallas'),where('tienda','==',curTienda)));
+    snap.forEach(d=>{const m=d.data();if(m.semana&&isoDate(lunesDe(m.semana))===lunISO)existentes.push({id:d.id,...m});});
+  }catch(e){console.warn('No se pudo buscar mallas duplicadas',e);return true;}
+  if(mallaEditandoId&&!existentes.some(m=>m.id===mallaEditandoId))mallaEditandoId=null;   // la que estaba abierta ya no existe
+  const otras=existentes.filter(m=>m.id!==mallaEditandoId);
+  const prio={aprobada:3,pendiente:2,borrador:1,rechazada:0};
+  existentes.sort((a,b)=>(prio[b.estado]||0)-(prio[a.estado]||0));
+  const actual=mallaEditandoId?existentes.find(m=>m.id===mallaEditandoId):null;
+  const estLbl={aprobada:'APROBADA',pendiente:'PENDIENTE de aprobación (ya enviada)',borrador:'guardada como BORRADOR',rechazada:'RECHAZADA'};
+  // Caso 1: se está editando una malla que ya fue enviada o aprobada
+  if(accion==='enviar'&&actual&&(actual.estado==='pendiente'||actual.estado==='aprobada')){
+    if(!confirm(`⚠ Esta malla de la semana del ${semana} ya está ${estLbl[actual.estado]}.\n\nSi continúas, el envío anterior se REEMPLAZA con lo que ves ahora y vuelve a quedar pendiente de aprobación.\n\n¿Reemplazar el envío anterior?\n(Cancelar si fue un clic por error.)`))return false;
+  }
+  // Caso 2: se va a crear una nueva pero ya existe otra de la misma semana
+  if(!mallaEditandoId&&otras.length){
+    const m=otras[0];
+    if(!confirm(`⚠ Ya existe una malla de esta tienda para la semana del ${semana}: está ${estLbl[m.estado]||m.estado}.\n\n¿Quieres REEMPLAZARLA con esta?\n\nAceptar = se sobrescribe la anterior (no se crea un duplicado).\nCancelar = no se guarda nada.`))return false;
+    mallaEditandoId=m.id;
+    // si había más de una (duplicados antiguos), las demás se avisan, no se borran
+    if(otras.length>1)alert(`Ojo: hay ${otras.length} mallas de esta semana. Se reemplazó la más relevante; pide a la Directora que elimine las repetidas.`);
+  }
+  return true;
+}
+
 window.enviarMalla=async()=>{
   const semana=document.getElementById('m-semana').value;
   const sels=document.querySelectorAll('.malla-sel');
   if(!semana||sels.length===0){alert('Genera primero la malla');return;}
   const data={};
   sels.forEach(sel=>{if(!data[sel.dataset.ced])data[sel.dataset.ced]={};data[sel.dataset.ced][sel.dataset.dia]=sel.value;});
+  if(!(await confirmarMallaDuplicada(semana,'enviar')))return;
   if(mallaEditandoId){
     await updateDoc(doc(db,'mallas',mallaEditandoId),{data,estado:'pendiente',timestamp:serverTimestamp()});
     showOk('m-ok','✓ Malla actualizada y enviada a la Directora para aprobación.');
@@ -2005,11 +2036,13 @@ window.guardarBorrador=async()=>{
   if(!semana||sels.length===0){alert('Genera primero la malla');return;}
   const data={};
   sels.forEach(sel=>{if(!data[sel.dataset.ced])data[sel.dataset.ced]={};data[sel.dataset.ced][sel.dataset.dia]=sel.value;});
+  if(!(await confirmarMallaDuplicada(semana,'borrador')))return;
   if(mallaEditandoId){
     await updateDoc(doc(db,'mallas',mallaEditandoId),{data,timestamp:serverTimestamp()});
     showOk('m-ok','✓ Cambios guardados en el borrador.');
   }else{
-    await addDoc(collection(db,'mallas'),{tienda:curTienda,semana,data,estado:'borrador',creadoPor:curUser.uid,timestamp:serverTimestamp()});
+    const ref=await addDoc(collection(db,'mallas'),{tienda:curTienda,semana,data,estado:'borrador',creadoPor:curUser.uid,timestamp:serverTimestamp()});
+    mallaEditandoId=ref.id;   // un segundo clic actualiza este borrador y no crea otro
     showOk('m-ok','✓ Borrador guardado. Envía para aprobación el jueves.');
   }
   cargarMallasGuardadas();
